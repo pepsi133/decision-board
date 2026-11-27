@@ -1,0 +1,64 @@
+# ============================================================================
+# Structure check and tests of the decision-board plugin
+# ============================================================================
+# Runs scripts/validate-plugin.py (Python standard library only), checks the
+# syntax of every shell script, and runs the node tests and the Python tests of
+# the launcher. The tests start no terminal, no tmux, no PowerShell and no
+# window, so they need only node, python3 and bash. No security scan runs here.
+# ============================================================================
+
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+
+      - name: Check plugin manifest, SKILL.md frontmatter and roadmap frontmatter
+        run: python3 scripts/validate-plugin.py
+
+      - name: Syntax-check shell scripts
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' script; do
+            echo "Checking $script"
+            bash -n "$script"
+          done < <(find . -path ./.git -prune -o -type f \( -name '*.sh' -o -path './.githooks/*' \) -print0)
+
+      - name: Run plugin tests (node)
+        run: |
+          set -euo pipefail
+          for t in tests/*-test.js tests/*-test.mjs; do
+            echo "Running $t"
+            node "$t" || exit 1
+          done
+
+      - name: Run launcher tests (python)
+        run: python3 -m unittest discover -s launcher/tests -p '*_test.py'
