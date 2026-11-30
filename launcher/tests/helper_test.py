@@ -53,7 +53,8 @@ sys.exit(helper.main(sys.argv[2:]))
 
 class Case(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        # The temp root is resolved, because on macOS /var is a link to /private/var and the helper reports resolved paths.
+        self.tmp = tempfile.TemporaryDirectory(dir=os.path.realpath(tempfile.gettempdir()))
         self.addCleanup(self.tmp.cleanup)
         # The home folder of each test is its own folder. The helper checks each folder from the
         # configuration up to the home folder, and it must stay away from the real folders.
@@ -2223,7 +2224,7 @@ class ScriptTest(unittest.TestCase):
 
     def test_the_functions_that_write_refuse_a_link_and_leave_no_temporary_file(self):
         """This test runs the two functions alone, on files of the test. It does not run an install script."""
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(dir=os.path.realpath(tempfile.gettempdir()))
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         body = 'set -euo pipefail\nfail() { echo "fail: $*" >&2; exit 1; }\n' + self.functions("install-windows.sh") + '"$@"\n'
