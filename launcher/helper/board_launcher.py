@@ -106,14 +106,21 @@ NOTE_POWERSHELL = "(New-Object -ComObject WScript.Shell).Popup($env:BOARD_LAUNCH
 
 ASK_SCRIPT = """on run argv
   set answer to display dialog (item 1 of argv) with title "Board Launcher" buttons {"Cancel", "OK"} default button "Cancel" cancel button "Cancel" giving up after %d
+  if gave up of answer then return "TIMEOUT"
   return button returned of answer
 end run""" % ASK_SECONDS
 # The window has the buttons OK and Cancel (1), a question mark (32), and Cancel as the default button (256).
-# No letter key answers it, and Enter and Space press Cancel. Popup returns 1 for OK only.
-# PowerShell ends with ASK_OK for that answer. An error of PowerShell ends with 1, so 1 is not a yes.
+# No letter key answers it, and Enter and Space press Cancel. Popup returns 1 for OK only, and -1 at the end of the wait.
+# PowerShell ends with ASK_OK for OK and with ASK_TIMEOUT for the end of the wait. An error of PowerShell
+# ends with 1, so 1 is not a yes. Cancel and each other result end with 2.
 ASK_OK = 73
-ASK_POWERSHELL = ("if ((New-Object -ComObject WScript.Shell).Popup($env:BOARD_LAUNCHER_NOTE, %d, 'Board Launcher', 1 + 32 + 256)"
-                  " -eq 1) { exit %d } else { exit 2 }") % (ASK_SECONDS, ASK_OK)
+ASK_TIMEOUT = 74
+ASK_POWERSHELL = ("$r = (New-Object -ComObject WScript.Shell).Popup($env:BOARD_LAUNCHER_NOTE, %d, 'Board Launcher', 1 + 32 + 256);"
+                  " if ($r -eq 1) { exit %d } elseif ($r -eq -1) { exit %d } else { exit 2 }") % (ASK_SECONDS, ASK_OK, ASK_TIMEOUT)
+# The answers of dialog(). None means that no window can show.
+ANSWER_OK, ANSWER_CANCEL, ANSWER_TIMEOUT = "ok", "cancel", "timeout"
+# The log text of an answer that did not open the entry.
+DECLINED = {ANSWER_CANCEL: "cancelled", ANSWER_TIMEOUT: "no answer in %d s" % ASK_SECONDS}
 
 # Keeps the tab open when the command fails, so that the operator sees why.
 TAB_SHELL = '"$@"; s=$?; if [ "$s" -ne 0 ]; then echo "board-launcher: the command ended with status $s"; read -r _; fi'
@@ -814,10 +821,11 @@ def question_declined(action, target):
 
 
 def dialog(message, ask):
-    """Shows a message window, or asks a question with the buttons OK and Cancel. Returns True for OK.
+    """Shows a message window, or asks a question with the buttons OK and Cancel.
 
-    Returns None when no window can show. Each other result is False: Cancel, a closed window,
-    the end of the wait, and an error of the program that shows the window.
+    Returns ANSWER_OK for OK, ANSWER_TIMEOUT for the end of the wait, and None when no window can show.
+    Each other result is ANSWER_CANCEL: Cancel, a closed window, and an error of the program that
+    shows the window.
     """
     env = dict(os.environ)
     if is_wsl():
@@ -838,13 +846,17 @@ def dialog(message, ask):
                               env=env, timeout=ASK_SECONDS + 30, cwd="/mnt/c" if is_wsl() and os.path.isdir("/mnt/c") else None)
     except (OSError, subprocess.SubprocessError):
         return None
-    return done.returncode == ASK_OK if is_wsl() else done.stdout.strip() == b"OK"
+    if is_wsl():
+        status = done.returncode
+        return ANSWER_OK if status == ASK_OK else ANSWER_TIMEOUT if status == ASK_TIMEOUT else ANSWER_CANCEL
+    printed = done.stdout.strip()
+    return ANSWER_OK if printed == b"OK" else ANSWER_TIMEOUT if printed == b"TIMEOUT" else ANSWER_CANCEL
 
 
 def confirmed(action, target, slots=lambda: None):
     """Asks the operator before a launch of an entry whose confirm is on. One question at a time.
 
-    An answer that is not OK takes the question slot of the name and one slot of each ceiling.
+    Returns the answer of dialog(): ANSWER_OK, ANSWER_CANCEL or ANSWER_TIMEOUT. An answer that is not OK takes the question slot of the name and one slot of each ceiling.
     `slots` takes the launch slots. It runs with the lock of the question held, so a request
     that finds a question open is refused before it takes a launch slot.
     """
@@ -866,7 +878,7 @@ def confirmed(action, target, slots=lambda: None):
         question_free(action, target)
         slots()
         reply = dialog("A link asks to open %s/%s on this computer.\nOpen it?" % (action, target), True)
-        if reply is False:
+        if reply in DECLINED:
             question_declined(action, target)
     if reply is None:
         raise Failed("could not ask for confirmation")
@@ -1009,7 +1021,8 @@ def from_url(args):
             # A name whose question is stopped, and a request that finds a question open, take no
             # launch slot, so they cannot hold the slot of all names.
             question_free(action, target)
-            declined = not confirmed(action, target, slots)
+            reply = confirmed(action, target, slots)
+            declined = reply != ANSWER_OK
         else:
             slots()
             declined = False
@@ -1018,6 +1031,7 @@ def from_url(args):
         raise
     if declined:
         why = Refused("not confirmed")
+        why.detail = DECLINED[reply]
         why.entry = "%s/%s" % (action, target)
         raise why
     try:
@@ -1129,7 +1143,8 @@ def main(args):
         # The input is not trusted. The log keeps the two names only when they passed the name rule,
         # and the length of every other input, never its text.
         entry = getattr(why, "entry", None)
-        log("refused (%s) %s" % (why, entry) if entry else
+        detail = getattr(why, "detail", None)
+        log("refused (%s) %s" % ("%s: %s" % (why, detail) if detail else why, entry) if entry else
             "refused (%s) %d argument(s), %d character(s)" % (why, len(args), sum(len(a) for a in args)))
         note = (DRY_NOTE if dry else note_slot()) if getattr(why, "note", None) else None
         window = "%s\nLog: %s" % (why.note, state_dir() / "log") if note else None

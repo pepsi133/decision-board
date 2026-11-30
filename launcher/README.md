@@ -349,6 +349,11 @@ Set `"confirm": false` in an entry only if it is safe that a stranger starts its
 
 The window has the buttons OK and Cancel, and Cancel is the default button. No letter key answers
 it. Enter, Space, Escape, a closed window and the end of the wait all open nothing.
+The log tells the answers apart. A Cancel, a closed window or an error of the window program gives
+`refused (not confirmed: cancelled) <action>/<name>`. The end of the wait (30 seconds) gives
+`refused (not confirmed: no answer in 30 s) <action>/<name>`. A system that can show no window
+gives `error could not ask for confirmation`. The reply to the caller says `not confirmed` in both
+refused cases.
 On Windows, the helper shows this window and each message window without a console window and
 without a terminal tab.
 

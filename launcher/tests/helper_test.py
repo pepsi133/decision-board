@@ -105,7 +105,7 @@ class Case(unittest.TestCase):
                 mock.patch.object(helper, "start", self.started.append), \
                 mock.patch.object(helper, "is_wsl", lambda: False), \
                 mock.patch.object(helper, "has_window", lambda: True), \
-                mock.patch.object(helper, "dialog", lambda message, ask: ask or self.notes.append(message)), \
+                mock.patch.object(helper, "dialog", lambda message, ask: "ok" if ask else self.notes.append(message)), \
                 contextlib.redirect_stdout(out):
             code = helper.main([url])
         self.state = Path(state)
@@ -1703,17 +1703,19 @@ class ConfirmTest(Case):
         self.assertIn("1 + 32 + 256)", helper.ASK_POWERSHELL)
         self.assertNotIn("4 + 32", helper.ASK_POWERSHELL)
         self.assertIn("-eq 1) { exit %d }" % helper.ASK_OK, helper.ASK_POWERSHELL)
+        self.assertIn("-eq -1) { exit %d }" % helper.ASK_TIMEOUT, helper.ASK_POWERSHELL, "Popup returns -1 at the end of the wait")
 
-    def test_on_windows_only_the_status_for_ok_is_a_yes(self):
+    def test_on_windows_only_the_status_for_ok_is_a_yes_and_one_status_is_the_end_of_the_wait(self):
         helper = module()
         self.assertNotIn(helper.ASK_OK, (0, 1, 2, 6, 255))
+        self.assertNotIn(helper.ASK_TIMEOUT, (0, 1, 2, 6, 255, helper.ASK_OK))
         # 1 is the status of a PowerShell error, 6 is the Yes of a Yes/No window, 2 is Cancel, 255 is the end of the wait.
-        for status, want in ((helper.ASK_OK, True), (0, False), (1, False), (2, False), (6, False), (255, False)):
+        for status, want in ((helper.ASK_OK, "ok"), (helper.ASK_TIMEOUT, "timeout"), (0, "cancel"), (1, "cancel"), (2, "cancel"), (6, "cancel"), (255, "cancel")):
             with self.subTest(status=status):
                 fake = self.program("powershell.exe", "exit %d" % status)
                 with mock.patch.object(helper, "is_wsl", lambda: True), \
                         mock.patch.object(helper, "windows_program", lambda name, key: fake):
-                    self.assertIs(helper.dialog("text", True), want)
+                    self.assertEqual(helper.dialog("text", True), want)
 
     def test_the_windows_window_gets_fixed_words_and_the_text_through_the_environment(self):
         helper = module()
@@ -1729,7 +1731,7 @@ class ConfirmTest(Case):
             with self.subTest(ask=ask):
                 with mock.patch.object(helper, "is_wsl", lambda: True), \
                         mock.patch.object(helper, "windows_program", lambda name, key: fake):
-                    self.assertIs(helper.dialog(text, ask), True)
+                    self.assertEqual(helper.dialog(text, ask), "ok")
                 self.assertEqual(seen.read_text().splitlines(), ["-NoProfile", "-NonInteractive", "-Command", script])
                 self.assertNotIn("quoted", seen.read_text(), "the text is in no word of the command line")
                 self.assertEqual(Path(str(seen) + ".note").read_text(), text)
@@ -1744,16 +1746,17 @@ class ConfirmTest(Case):
                 mock.patch.object(helper, "windows_program", lambda name, key: None):
             self.assertIsNone(helper.dialog("text", True))
 
-    def test_on_macos_only_the_button_ok_is_a_yes(self):
+    def test_on_macos_only_the_button_ok_is_a_yes_and_only_a_gave_up_is_the_end_of_the_wait(self):
         helper = module()
         self.assertIn('buttons {"Cancel", "OK"} default button "Cancel" cancel button "Cancel"', helper.ASK_SCRIPT)
-        for printed, want in (("OK", True), ("Cancel", False), ("", False), ("Open", False)):
+        self.assertIn('if gave up of answer then return "TIMEOUT"', helper.ASK_SCRIPT)
+        for printed, want in (("OK", "ok"), ("TIMEOUT", "timeout"), ("Cancel", "cancel"), ("", "cancel"), ("Open", "cancel")):
             with self.subTest(printed=printed):
                 self.program("osascript", "echo '%s'" % printed)
                 with mock.patch.object(helper, "is_wsl", lambda: False), \
                         mock.patch.object(helper, "sys", types.SimpleNamespace(platform="darwin")), \
                         mock.patch.dict(os.environ, {"PATH": self.tmp.name + ":/usr/bin:/bin"}):
-                    self.assertIs(helper.dialog("text", True), want)
+                    self.assertEqual(helper.dialog("text", True), want)
 
     def test_one_table_holds_the_default_of_confirm_for_each_kind_of_entry(self):
         helper = module()
@@ -1776,14 +1779,14 @@ class ConfirmTest(Case):
                                           "BOARD_LAUNCHER_DRY_RUN": "0"}), \
                 mock.patch.object(helper, "start", started.append), mock.patch.object(helper, "is_wsl", lambda: False), \
                 mock.patch.object(helper, "has_window", lambda: True):
-            for reply, want in ((False, helper.Refused), (None, helper.Failed)):
+            for reply, want in (("cancel", helper.Refused), ("timeout", helper.Refused), (None, helper.Failed)):
                 with self.subTest(reply=reply), mock.patch.object(helper, "dialog", lambda message, ask: reply):
                     self.assertRaises(want, helper.from_url, ["board-launcher://claude/sample-project"])
                     os.utime(self.tmp.name + "/s/board-launcher/last", (0, 0))
                     os.utime(self.tmp.name + "/s/board-launcher/last.claude.sample-project", (0, 0))
                     os.utime(self.tmp.name + "/s/board-launcher/ask.claude.sample-project", (0, 0))
             self.assertEqual(started, [])
-            with mock.patch.object(helper, "dialog", lambda message, ask: True):
+            with mock.patch.object(helper, "dialog", lambda message, ask: "ok"):
                 helper.from_url(["board-launcher://claude/sample-project"])
             self.assertEqual(len(started), 1)
             os.utime(self.tmp.name + "/s/board-launcher/last", (0, 0))
@@ -1800,7 +1803,7 @@ class ConfirmTest(Case):
         state.mkdir(parents=True)
         asked = []
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.tmp.name + "/s"}), \
-                mock.patch.object(helper, "dialog", lambda message, ask: asked.append(message) or True):
+                mock.patch.object(helper, "dialog", lambda message, ask: asked.append(message) or "ok"):
             (state / "asking").symlink_to(Path(self.tmp.name) / "kept.txt")
             with self.assertRaises(helper.Failed) as caught:
                 helper.confirmed("claude", "sample-project")
@@ -1812,7 +1815,7 @@ class ConfirmTest(Case):
                     helper.confirmed("claude", "sample-project")
                 self.assertEqual(str(caught.exception), "a question is open")
             self.assertEqual(asked, [])
-            self.assertIs(helper.confirmed("claude", "sample-project"), True)
+            self.assertEqual(helper.confirmed("claude", "sample-project"), "ok")
 
 
 class QuestionLimitTest(Case):
@@ -1828,7 +1831,7 @@ class QuestionLimitTest(Case):
 
         def dialog(message, ask):
             (self.asked if ask else self.notes).append(message)
-            return self.reply if ask else False
+            return {True: "ok", False: "cancel"}.get(self.reply, self.reply) if ask else "ok"
 
         for patch in (
                 mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config), "XDG_STATE_HOME": self.tmp.name + "/s",
@@ -1852,6 +1855,30 @@ class QuestionLimitTest(Case):
             self.helper.main(["board-launcher://" + entry])
         self.old(*[name for name in ("last", "last." + entry.replace("/", ".")) if (self.marks / name).exists()])
         return json.loads(out.getvalue())["text"]
+
+    def last_line(self):
+        return (self.marks / "log").read_text().splitlines()[-1].split(" ", 1)[1]
+
+    def test_the_log_names_why_a_question_did_not_open_the_entry(self):
+        wait = self.helper.ASK_SECONDS
+        for reply, text, line in (
+                ("cancel", "not confirmed", "refused (not confirmed: cancelled) claude/sample-project"),
+                ("timeout", "not confirmed", "refused (not confirmed: no answer in %d s) claude/sample-project" % wait),
+                ("ok", "started", "ok claude/sample-project"),
+                (None, "could not ask for confirmation", "error could not ask for confirmation")):
+            with self.subTest(reply=reply):
+                self.assertEqual(self.open("claude/sample-project", answer=reply), text)
+                self.assertEqual(self.last_line(), line)
+                self.old("ask.claude.sample-project")
+
+    def test_the_end_of_the_wait_is_30_seconds_in_the_window_and_in_the_log(self):
+        self.assertEqual(self.helper.ASK_SECONDS, 30)
+        self.assertIn("giving up after %d" % self.helper.ASK_SECONDS, self.helper.ASK_SCRIPT)
+        self.assertIn("Popup($env:BOARD_LAUNCHER_NOTE, %d," % self.helper.ASK_SECONDS, self.helper.ASK_POWERSHELL)
+
+    def test_the_log_line_of_a_declined_question_holds_the_entry_and_no_sender(self):
+        self.open("claude/sample-project")
+        self.assertRegex((self.marks / "log").read_text(), r"\A\S+ refused \(not confirmed: cancelled\) claude/sample-project\n\Z")
 
     def test_a_cancelled_question_stops_the_next_question_for_that_name_for_30_seconds(self):
         self.assertEqual(self.helper.ASK_INTERVAL, 30)
