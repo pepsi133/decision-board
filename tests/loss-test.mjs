@@ -294,7 +294,7 @@ ok("a later refused ack without --close names no adopt cards after the close lan
   const ad = ok2(b, "adopt", "batches/" + LATER);
   assert.deepEqual(ad.lines, [`batches/${LATER}: the board holds the last write`, `decisions.md: the answers of ${ACKED}, ${LATER}`, "no writes"], ad.text);
 });
-ok("an older state with cards_wait and a pending ack that holds a cards write: it loads, the key goes, push builds the cards anew", () => {
+ok("a state with cards_wait and a pending ack that holds a cards write: it loads, the key goes, push builds the cards anew", () => {
   const b = fresh();
   dumped(b, "ack", ACKED, "--close", "disk-size");             // printed, never applied
   const s = st(b), bw = s.pending["batches/" + ACKED].write, v = doc(b, "cards", "main").version;
@@ -312,11 +312,11 @@ ok("an older state with cards_wait and a pending ack that holds a cards write: i
   assert.ok(fs.existsSync(pw[1].file_path) && pw[1].file_path !== old.file_path, "a fresh out file");
   assert.equal("cards_wait" in st(b), false, "the key is dropped");
   noCardsWrite(b);
-  assert.equal(cmd(b, "check").code, 0, "a state with the key is no older model");
+  assert.equal(cmd(b, "check").code, 0, "a state with the key is readable");
   follow(b, p);
   settled(b, { [ACKED]: 2 }, ["disk-size"]);
 });
-ok("an older state, as an earlier script left it after a refused ack and adopt batches/<id> without cards: the owed cards write is kept, Now: adopt cards lands the close", () => {
+ok("a state left after a refused ack and adopt batches/<id> without cards: the owed cards write is kept, Now: adopt cards lands the close", () => {
   const b = fresh();
   const r = dumped(b, "ack", ACKED, "--close", "disk-size");
   edit(path.join(b.db, "cards", "main.json"), (raw) => { raw.version += 1; raw.data.cards.push(OTHER); });

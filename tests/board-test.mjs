@@ -1345,7 +1345,7 @@ ok("every command has one FLAGS line", () => {
   assert.deepEqual(Object.keys(COMMANDS).sort(), Object.keys(FLAGS).sort());
   for (const [name, list] of Object.entries(FLAGS)) assert.ok(Array.isArray(list) && list.every((x) => typeof x === "string"), name);
 });
-ok("a state file of the older model is refused; a state with keys this script does not know is kept", () => {
+ok("a state file that this script cannot read is refused; a state with keys this script does not know is kept", () => {
   const b = fresh(), older = `${b.state}: a state file that this script cannot read. Delete it and run \`node ${SELF} check --state ${JSON.stringify(b.state)}\``;
   for (const st of [{ agent: "coordinator", cards: [], next: { cards: 1 } },
     { cards: [], next: {}, pending: { "acks/b1": { op: "set", collection: "acks", doc_id: "b1" } } },
@@ -3085,7 +3085,7 @@ ok("waiting --count: a watch --restart between its read and its write keeps the 
     assert.deepEqual(fs.readdirSync(b.board).filter((f) => f.endsWith(".tmp")), [], "no temp file left");
   }
 });
-ok("waiting --count: a watch file from before watcher ids counts without --watcher; an id that is not a plain id is refused", () => {
+ok("waiting --count: a watch file with no watcher id counts without --watcher; an id that is not a plain id is refused", () => {
   const b = fresh(), wf = path.join(b.board, "watch.json"), dir = path.join(b.board, "watch-dump");
   const good = { dump: dir, seconds: 300, limit: 2, poll: 0, started: T0, until: T14 };
   fs.writeFileSync(wf, JSON.stringify(good));
@@ -3316,76 +3316,16 @@ ok("a printed path with ~ or a space is absolute and quoted, so the shell never 
     } finally { process.chdir(home); }
   }
 });
-ok("a board from before the rename: no --state refuses with one line; --state board/state.json works; a fresh folder starts in .board", () => {
-  const home = process.cwd(), wd = fs.mkdtempSync(path.join(tmp, "old-"));
-  const old = fresh(), config = JSON.stringify({ tz: "UTC" });
-  fs.mkdirSync(path.join(wd, "board"));
-  fs.writeFileSync(path.join(wd, "board", "config.json"), config);
-  fs.copyFileSync(old.state, path.join(wd, "board", "state.json"));
-  const line = (c) => `${c}: the board folder is now .board. Rename board to .board, or pass --state board/state.json`;
-  try {
-    process.chdir(wd);
-    for (const c of ["check", "sync", "read"]) assert.deepEqual(sh(c), { code: 1, lines: [line(c)], text: line(c) }, c);
-    assert.ok(!fs.existsSync(path.join(wd, ".board")), "no new board beside the old one");
-    const r = sh("check", "--state", "board/state.json");
-    assert.ok(r.lines[0].startsWith("state board/state.json: cards 2"), r.text);
-    assert.ok(!fs.existsSync(path.join(wd, ".board")), "--state leaves .board alone");
-  } finally { process.chdir(home); }
-  const fr = fs.mkdtempSync(path.join(tmp, "new-"));
-  try {
-    process.chdir(fr);
-    fs.mkdirSync(".board");
-    fs.writeFileSync(path.join(".board", "config.json"), config);
-    const r = sh("check");
-    assert.equal(r.code, 0, r.text);
-    assert.ok(fs.existsSync(path.join(fr, ".board", "state.json")) && !fs.existsSync(path.join(fr, "board")));
-  } finally { process.chdir(home); }
-});
-// A working directory with a board folder of the given name: the fixture state and config, a dump of the stand-in database.
-function oldWd(...names) {
+// A working directory with a state folder of the given name: the fixture state and config, a dump of the stand-in database.
+function wdWith(...names) {
   const b = fresh(), wd = b.dir;
   for (const name of names) { fs.mkdirSync(path.join(wd, name), { recursive: true }); fs.copyFileSync(b.state, path.join(wd, name, "state.json")); fs.copyFileSync(path.join(b.board, "config.json"), path.join(wd, name, "config.json")); }
   if (!names.includes(".board")) fs.rmSync(b.board, { recursive: true, force: true });
   return b;
 }
 const inDir = (d, f) => { const home = process.cwd(); try { process.chdir(d); return f(); } finally { process.chdir(home); } };
-const REFUSAL = (c) => `${c}: the board folder is now .board. Rename board to .board, or pass --state board/state.json`;
-ok("old board folder: every command but waiting is refused without --state, whatever its other arguments", () => {
-  const b = oldWd("board"), cmds = Object.keys(COMMANDS).filter((c) => c !== "waiting");
-  assert.ok(cmds.length >= 11, cmds.join());
-  inDir(b.dir, () => {
-    for (const c of cmds) assert.deepEqual(sh(c), { code: 1, lines: [REFUSAL(c)], text: REFUSAL(c) }, c);
-    assert.ok(!fs.existsSync(".board"));
-  });
-});
-ok("old board folder: .board with a state file is read, board is not; only check prints the note", () => {
-  const b = oldWd("board", ".board"), note = "note: board/ is an old board folder and is not read; remove it or pass --state board/state.json";
-  inDir(b.dir, () => {
-    const r = sh("check");
-    assert.ok(r.lines[0].startsWith("state .board/state.json: cards 2"), r.text);
-    assert.equal(r.lines.filter((l) => l === note).length, 1, r.text);
-    for (const c of Object.keys(COMMANDS).filter((x) => x !== "check" && x !== "waiting")) {
-      const o = sh(c);
-      assert.ok(!o.text.includes("old board folder") && !o.text.includes("board folder is now"), c + ": " + o.text);
-    }
-    assert.ok(!sh("check", "--state", "board/state.json").text.includes("old board folder"), "with --state: no note");
-    fs.rmSync("board", { recursive: true });
-    assert.ok(!sh("check").text.includes("old board folder"), "no old folder: no note");
-  });
-});
-ok("old board folder: waiting is exempt and prints what it prints without the old folder", () => {
-  const b = oldWd("board"), clone = path.join(tmp, "clone-" + Math.random().toString(36).slice(2));
-  fs.cpSync(b.dir, clone, { recursive: true });
-  fs.rmSync(path.join(clone, "board", "state.json"));
-  const calls = [["waiting", "--dump", "board/dump"], ["waiting", "--count", "board/watch.json", "--watcher", "w-1"]];
-  for (const argv of calls) {
-    const a = inDir(b.dir, () => sh(...argv)), c = inDir(clone, () => sh(...argv));
-    assert.deepEqual([a.code, a.lines.map((l) => l.split(b.dir).join("<wd>"))], [c.code, c.lines.map((l) => l.split(clone).join("<wd>"))], argv.join(" "));
-    assert.ok(!a.text.includes("board folder is now"), a.text);
-  }
-});
 ok(".board that is not a folder: one line for every command that needs the state; waiting is not asked", () => {
-  const b = oldWd("board");
+  const b = wdWith("board");
   fs.writeFileSync(path.join(b.dir, ".board"), "x");
   inDir(b.dir, () => {
     for (const c of Object.keys(COMMANDS).filter((x) => x !== "waiting")) assert.deepEqual(sh(c), { code: 1, lines: [`${c}: .board is not a folder; move it away`], text: `${c}: .board is not a folder; move it away` }, c);
@@ -3394,14 +3334,14 @@ ok(".board that is not a folder: one line for every command that needs the state
   });
 });
 ok("the guide rules refusal names the folder of a non-default --state", () => {
-  const b = oldWd("elsewhere"), md = path.join(tmp, "st-rules2.md");
+  const b = wdWith("elsewhere"), md = path.join(tmp, "st-rules2.md");
   fs.copyFileSync(path.join(FIX, "status.md"), md);
   const r = inDir(b.dir, () => sh("guide", md, "--id", "rules", "--dump", dumpNow(b), "--state", "elsewhere/state.json"));
   assert.deepEqual([r.code, r.lines], [1, [`guide: the guide rules is posted by check from elsewhere/rules.md. Run node ${SELF} check --state ${JSON.stringify(path.join(fs.realpathSync(b.dir), "elsewhere", "state.json"))}`]]);
 });
 ok("a pending write follows its board folder when the folder is renamed or moved", () => {
   for (const to of [".board", "moved/place"]) {
-    const b = oldWd("board");
+    const b = wdWith("board");
     inDir(b.dir, () => {
       const s = sh("sync", file([yn("rn-1")]), "--state", "board/state.json");
       assert.equal(s.code, 0, s.text);
@@ -3441,7 +3381,7 @@ ok("the watcher brief, template and printed, names no folder of the board to lea
   assert.ok(!/Never touch \S*board\/dump/.test(tpl + w));
 });
 ok("the path mend names only a regular file inside out/<collection>/ of this board folder", () => {
-  const b = oldWd(".board"), outside = path.join(b.dir, "outside.json"), gone = path.join(tmp, "gone-folder");
+  const b = wdWith(".board"), outside = path.join(b.dir, "outside.json"), gone = path.join(tmp, "gone-folder");
   fs.writeFileSync(outside, "{}");
   fs.mkdirSync(path.join(b.board, "out", "cards"), { recursive: true });
   fs.symlinkSync(outside, path.join(b.board, "out", "cards", "link.json"));
@@ -3457,7 +3397,7 @@ ok("the path mend names only a regular file inside out/<collection>/ of this boa
   });
 });
 ok("the path mend: a copied board folder names its own files and the original keeps its own", () => {
-  const b = oldWd(".board"), copy = path.join(tmp, "copy-" + Math.random().toString(36).slice(2));
+  const b = wdWith(".board"), copy = path.join(tmp, "copy-" + Math.random().toString(36).slice(2));
   const s = inDir(b.dir, () => sh("sync", file([yn("cp-1")])));
   assert.equal(s.code, 0, s.text);
   const orig = writesOf(s.lines).flat()[0].file_path;

@@ -2068,7 +2068,6 @@ function cmdCheck(a, out) {
   configLines(r.load).forEach((l) => log(l));
   const uf = r.load.files[0], ut = uf.exists ? inGitTree(uf.file) : "";
   if (ut) log(`note: the user config ${tilde(uf.file)} is inside the git work tree ${ut}: keep it out of every repository`);
-  if (oldBoard(a)) log(`note: ${shq("board/")} is an old board folder and is not read; remove it or pass --state ${shq("board/state.json")}`);
   if (!P.cfg.link_hosts.length) log("note: config link_hosts: none, so sync refuses every card link. A card needs no link");
   const rl = rulesLine(rs, "check", a);
   if (rl) log(rl);
@@ -2263,8 +2262,6 @@ function cmdWatch(a, log) {
   r.finish(log);
 }
 
-// Both default folders hold a state file and no --state was given: .board is read, board is not.
-const oldBoard = (a) => !a.state && fs.existsSync(path.join(BOARD_DIR, "state.json")) && fs.existsSync(path.join("board", "state.json"));
 export const COMMANDS = { confirm: cmdConfirm, check: cmdCheck, sync: cmdSync, failed: cmdFailed, close: cmdClose, read: cmdRead, comment: cmdComment, waiting: cmdWaiting, ack: cmdAck, status: cmdStatus, watch: cmdWatch, guide: cmdGuide, purge: cmdPurge, adopt: cmdAdopt, push: cmdPush, page: cmdPage };
 export function run(argv, log = console.log) {
   const help = (x) => x === "--help" || x === "-h";
@@ -2277,13 +2274,9 @@ export function run(argv, log = console.log) {
   for (const k of ["state", "dump", "count"]) for (const v of a[k] || []) if (badPath(v)) { log(pathRefusal(a._[0], v)); return 1; }
   // The user file and the script itself are printed too: the same refusal.
   for (const v of [process.env.BOARD_USER_CONFIG || "", fileURLToPath(import.meta.url)]) if (badPath(v)) { log(pathRefusal(a._[0], v)); return 1; }
-  // A board folder named board: do not start a new empty board beside it.
   // waiting works on the paths it is given and never reads a state file.
   const dotBoard = a._[0] !== "waiting" && !a.state && fs.statSync(BOARD_DIR, { throwIfNoEntry: false });
   if (dotBoard && !dotBoard.isDirectory()) { log(`${a._[0]}: ${shq(BOARD_DIR)} is not a folder; move it away`); return 1; }
-  if (a._[0] !== "waiting" && !a.state && !fs.existsSync(path.join(BOARD_DIR, "state.json")) && fs.existsSync(path.join("board", "state.json"))) {
-    log(`${a._[0]}: the board folder is now ${shq(BOARD_DIR)}. Rename ${shq("board")} to ${shq(BOARD_DIR)}, or pass --state ${shq("board/state.json")}`); return 1;
-  }
   try { cmd(a, log); return 0; } catch (e) { if (e instanceof Stop) { log(e.message); return 1; } throw e; }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = run(process.argv.slice(2));
