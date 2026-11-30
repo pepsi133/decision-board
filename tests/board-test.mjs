@@ -328,7 +328,7 @@ ok("sync refuses before any change when the cards document would pass 900000 cha
   assert.match(r.lines[0], /^sync: the cards document would be \d+ characters, over 900000\. Nothing changed\./);
   assert.equal(fs.readFileSync(b.state, "utf8"), before);
 });
-ok("sync: a bad card stops the run with one line per problem and writes nothing; cut fields are unknown; a decision needs options", () => {
+ok("sync: a bad card stops the run with one line per problem and writes nothing; fields that the card format does not have are unknown; a decision needs options", () => {
   const b = fresh(), before = fs.readFileSync(b.state, "utf8");
   const r = sync(b, [mk({ id: "a b", title: "" }), mk({ id: "x", title: "T", recomendation: "Yes", kind: "nope", options: ["A", "A"] }),
     mk({ id: "y", title: "T", recommendation: "Maybe", options: ["Yes"], from: "other", source_file: "r.md", status: "answered" }), mk({ id: "z", title: "T", options: undefined }), mk({ id: "x", title: "again" })]);
@@ -1346,7 +1346,7 @@ ok("every command has one FLAGS line", () => {
   for (const [name, list] of Object.entries(FLAGS)) assert.ok(Array.isArray(list) && list.every((x) => typeof x === "string"), name);
 });
 ok("a state file of the older model is refused; a state with keys this script does not know is kept", () => {
-  const b = fresh(), older = `${b.state}: a state file of an older board model. Delete it and run \`node ${SELF} check --state ${JSON.stringify(b.state)}\``;
+  const b = fresh(), older = `${b.state}: a state file that this script cannot read. Delete it and run \`node ${SELF} check --state ${JSON.stringify(b.state)}\``;
   for (const st of [{ agent: "coordinator", cards: [], next: { cards: 1 } },
     { cards: [], next: {}, pending: { "acks/b1": { op: "set", collection: "acks", doc_id: "b1" } } },
     { cards: [], next: { cards: 2 }, pending: { cards: { op: "set", collection: "cards", doc_id: "coordinator", if_version: 2 } } }]) {
@@ -1567,7 +1567,7 @@ ok("artifact-capabilities is named once, in P1", () => {
   for (const f of files(SKILL).filter((x) => x !== SKILL_MD && x !== path.join(SKILL, "references", "build.md")).concat(path.join(here, "..", "README.md"), path.join(here, "..", "skills", "board-refresh", "SKILL.md")))
     assert.ok(!fs.readFileSync(f, "utf8").includes("artifact-capabilities"), f);
 });
-ok("the moved sections are read at a named step", () => {
+ok("the reference sections are read at a named step", () => {
   const skill = fs.readFileSync(SKILL_MD, "utf8");
   assert.ok(skill.includes("references/build.md") && skill.includes("references/cleanup.md"));
   for (const h of ["## Build a board", "## Clean up", "## Change the page"]) assert.ok(!new RegExp("^" + h + "$", "m").test(skill), h);

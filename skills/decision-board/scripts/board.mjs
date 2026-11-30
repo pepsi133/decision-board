@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 const SAFE_PATH = /^[A-Za-z0-9_./:@%+=,-]+$/;
 const safePath = (p) => SAFE_PATH.test(p) && !/^[-~]/.test(p);
 function shq(p) { p = String(p); return safePath(p) ? p : "'" + p.replace(/'/g, "'\\''") + "'"; }
-// The same for a path that the script always printed in double quotes: a safe path keeps them, as before.
+// The same for a path that the script always printed in double quotes: a safe path keeps them.
 function dq(p) { p = String(p); return safePath(p) ? '"' + p + '"' : shq(p); }
 // A path that cannot stay on one printed line: a control character, U+2028 or U+2029.
 const badPath = (p) => /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(p);
@@ -212,7 +212,7 @@ function readJson(file) {
   if (!fs.existsSync(file)) return null;
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { fail("cannot read " + file + ": " + e.message); }
 }
-// A state of the older board model (one state per agent, acks): an agent field, an acks key or write, or a cards
+// A state that this script cannot read (one state per agent, acks): an agent field, an acks key or write, or a cards
 // write to another document than cards/main. Only these markers count; a key this script does not know is kept.
 function olderModel(s) {
   if (Object.prototype.hasOwnProperty.call(s, "agent")) return true;
@@ -414,7 +414,7 @@ class Run {
     const saved = readJson(this.file);
     if (saved && (!isPlain(saved) || !Array.isArray(saved.cards) || !saved.cards.every(isPlain) || !isPlain(saved.next)))
       fail(this.file + ": not a state file {cards, next}");
-    if (saved && olderModel(saved)) fail(`${this.file}: a state file of an older board model. Delete it and run \`node ${SELF} check${stateArg(a)}\``);
+    if (saved && olderModel(saved)) fail(`${this.file}: a state file that this script cannot read. Delete it and run \`node ${SELF} check${stateArg(a)}\``);
     if (!saved && !o.create) fail(`no state ${this.file}. Run \`node ${SELF} check${stateArg(a)}\` once to make it`);
     this.saved = saved;
     this.st = saved ? plain(saved) : { cards: [], next: {} };
@@ -481,7 +481,7 @@ class Run {
       }
     };
     mend(this.st.pending);
-    // cards_wait, a key of an older script: the batches whose cards write was still owed. Each plain id gets the
+    // cards_wait, a key that the script drops: the batches whose cards write was still owed. Each plain id gets the
     // cards flag on its pending ack, then the key goes.
     for (const id of isPlain(this.st.cards_wait) ? Object.keys(this.st.cards_wait) : []) {
       if (UNSAFE.has(id) || !plainId(id)) continue;
@@ -1329,8 +1329,8 @@ function cmdWaiting(a, log) {
   // A state path that cannot sit inside the quoted report (a line break, a double quote, a bidi or zero-width
   // character) is left out.
   const st = typeof w.state === "string" && w.state && !badPath(w.state) && !/["\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(w.state) ? " --state " + shq(w.state) : "";
-  // A newer watch started another watcher and wrote its id: this one changes nothing and stops. A file from before
-  // ids holds none and is counted for a call without --watcher. A call and a file of which only one names an id
+  // A newer watch started another watcher and wrote its id: this one changes nothing and stops. A file with
+  // no id holds none and is counted for a call without --watcher. A call and a file of which only one names an id
   // come from different versions of the brief: no newer watcher is known, so the report says the brief is old.
   // A quote, a backtick or a closing mark copied around the id is never part of an id the script makes.
   const id = one(a, "watcher").replace(/^['"`]+/, "").replace(/[.,;:'")\]`]+$/, "");
@@ -2167,7 +2167,7 @@ function cmdStatus(a, log) {
 const watchFile = (r) => path.join(r.dir, "watch.json");
 function readWatch(file) {
   // The poll count holds the watcher's stop condition: the ranges of config wake poll_limit and poll_seconds.
-  // watcher: the id of the watcher that owns the window, a plain id; a file from before ids has none.
+  // watcher: the id of the watcher that owns the window, a plain id; a file with no id has none.
   // dump: only the watch-dump folder beside the watch file, since waiting --count clears it; any other is refused.
   try {
     const w = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -2277,7 +2277,7 @@ export function run(argv, log = console.log) {
   for (const k of ["state", "dump", "count"]) for (const v of a[k] || []) if (badPath(v)) { log(pathRefusal(a._[0], v)); return 1; }
   // The user file and the script itself are printed too: the same refusal.
   for (const v of [process.env.BOARD_USER_CONFIG || "", fileURLToPath(import.meta.url)]) if (badPath(v)) { log(pathRefusal(a._[0], v)); return 1; }
-  // A board folder from before the rename: do not start a new empty board beside it.
+  // A board folder named board: do not start a new empty board beside it.
   // waiting works on the paths it is given and never reads a state file.
   const dotBoard = a._[0] !== "waiting" && !a.state && fs.statSync(BOARD_DIR, { throwIfNoEntry: false });
   if (dotBoard && !dotBoard.isDirectory()) { log(`${a._[0]}: ${shq(BOARD_DIR)} is not a folder; move it away`); return 1; }
