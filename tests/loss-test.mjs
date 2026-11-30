@@ -298,7 +298,7 @@ ok("a state with cards_wait and a pending ack that holds a cards write: it loads
   const b = fresh();
   dumped(b, "ack", ACKED, "--close", "disk-size");             // printed, never applied
   const s = st(b), bw = s.pending["batches/" + ACKED].write, v = doc(b, "cards", "main").version;
-  // The shape an older script left: the batch group lists both writes, its cards write's out file is gone, and
+  // The shape of a state after a refused ack: the batch group lists both writes, its cards write's out file is gone, and
   // adopt had rolled the cards pin back to the board's version.
   const old = { op: "set", collection: "cards", doc_id: "main", file_path: path.join(b.board, "out", "cards", "main.00000000.json"), if_version: v };
   s.pending["batches/" + ACKED] = [bw, old];
@@ -384,7 +384,7 @@ ok("a batch id that is not a batch id never reaches a printed line: skipped in t
   edit(path.join(b.db, "cards", "main.json"), (raw) => { raw.version += 1; raw.data.cards.push(Object.assign({}, OTHER, { id: "$(y)" }), Object.assign({}, OTHER, { id: "~z" })); });
   ok2(b, "adopt", "cards");
   assert.equal(st(b).cards.some((c) => c.id === "$(y)" || c.id === "~z"), false);
-  // A state card with such an id (an older state): its control hint prints no command.
+  // A state card with such an id: its control hint prints no command.
   edit(path.join(b.board, "config.json"), (c) => { c.controls = { assign: true }; });
   edit(b.state, (x) => { x.cards.push(Object.assign({}, OTHER, { id: "c z" })); });
   fs.writeFileSync(path.join(b.db, "batches", "b-cz.json"), JSON.stringify({ version: 1, data: { id: "b-cz", created: "2026-01-09T00:00:00+00:00", itemIds: [], noteIds: [],

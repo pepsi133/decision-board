@@ -121,7 +121,7 @@ find . -name '*.sh' -not -path './.ai_local/*' -exec bash -n {} \;
 bash -n .githooks/pre-push
 ```
 
-The tests need Node 24 (the version that CI uses), Python 3 and bash, and no packages. They start no terminal, no
-tmux, no PowerShell and no window. No test renders the page in a browser. `README.md`, section
-"Test it", says what the test files cover. `claude plugin validate .` is a further check when the
+The tests need Node 24 (the version that CI uses), Python 3 and bash, and no
+packages. They start no terminal, no tmux, no PowerShell and no window. No test
+renders the page in a browser. `README.md`, section "Test it", says what the test files cover. `claude plugin validate .` is a further check when the
 `claude` CLI is present.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The script layer of the decision board. Node 18 or later, no dependencies, no network access.
+// The script layer of the decision board. Node 24, no dependencies, no network access.
 // A write command changes the state, writes one JSON file per document into .board/out/, and prints
 // the `writes` array of one ArtifactData batch call. Reads take the files that ArtifactData saved with out_dir.
 // Fields, kinds and limits come from the "pure" part of assets/board.html, so page and script cannot drift.
@@ -223,7 +223,7 @@ function olderModel(s) {
 }
 // A pending ack, pending["batches/<id>"], as {write, cards}: the batch update (absent once the board holds it) and
 // whether the ack changed cards. It never holds a cards write: push and adopt build that from the state, with the
-// pin of the moment. Stored as the batch update alone, or as {write, cards: true}. An older state's list of the
+// pin of the moment. Stored as the batch update alone, or as {write, cards: true}. A list of the
 // batch update and a cards write reads as {write, cards: true}; its cards write is dropped.
 function ackEntry(v) {
   const isW = (x) => isPlain(x) && typeof x.collection === "string";

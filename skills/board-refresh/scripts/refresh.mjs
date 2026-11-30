@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The refresh adapter of the decision board. Node 18 or later, no dependencies, no network access.
+// The refresh adapter of the decision board. Node 24, no dependencies, no network access.
 // It turns rows that the agent saved from a source into a card file for `board.mjs sync`, and lists the
 // keys that card files of different sources share. It writes card files only; the board is the core's.
 import fs from "node:fs";

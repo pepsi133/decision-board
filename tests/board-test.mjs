@@ -3540,7 +3540,7 @@ ok("seed: a stray file or an unreadable folder in purged/ does not kill the boar
   assert.deepEqual(state(b).retired, ["gone-1"], "a stamp already seeded is not read again");
   setState(b, (st) => { delete st.seeded; });
   cmd(b, "check");
-  assert.deepEqual(state(b).retired.sort(), ["gone-1", "gone-2"], "an older state without the stamps reads all again");
+  assert.deepEqual(state(b).retired.sort(), ["gone-1", "gone-2"], "a state without the stamps reads all again");
 });
 // ---- source events: after the summary line, sync names the new, changed, resolved and returned items of each --source.
 // The events lines of a sync, without the line that says how many earlier syncs wait (waits).
@@ -3668,7 +3668,7 @@ ok("events: a sync that the half limit or the empty file guard refuses reports n
   assert.equal(fs.readFileSync(b.state, "utf8"), before);
   assert.deepEqual(stored(b), [...base("tracker", 3), head("tracker"), "events: tracker new 1: t4"]);
 });
-ok("events: a source whose cards the state holds has a baseline, also with no events key: an older state reports the new item only", () => {
+ok("events: a source whose cards the state holds has a baseline, also with no events key: such a state reports the new item only", () => {
   const b = fresh();
   apply(b, src(b, [yn("t1"), yn("t2"), yn("t3")], "tracker"));
   setState(b, (st) => { delete st.events; });
