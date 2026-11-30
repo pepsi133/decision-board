@@ -349,6 +349,9 @@ Set `"confirm": false` in an entry only if it is safe that a stranger starts its
 
 The window has the buttons OK and Cancel, and Cancel is the default button. No letter key answers
 it. Enter, Space, Escape, a closed window and the end of the wait all open nothing.
+The window names the entry and says that the sender of the link is not known. A URL scheme carries
+no identity of the caller, so the helper cannot name one, and the log holds only what the helper
+knows: the entry and the answer.
 The log tells the answers apart. A Cancel, a closed window or an error of the window program gives
 `refused (not confirmed: cancelled) <action>/<name>`. The end of the wait (30 seconds) gives
 `refused (not confirmed: no answer in 30 s) <action>/<name>`. A system that can show no window

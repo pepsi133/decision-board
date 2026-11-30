@@ -877,7 +877,7 @@ def confirmed(action, target, slots=lambda: None):
         # A second look with the lock held: the question before this one can have ended a moment ago.
         question_free(action, target)
         slots()
-        reply = dialog("A link asks to open %s/%s on this computer.\nOpen it?" % (action, target), True)
+        reply = dialog("A link asks to open %s/%s on this computer.\nThe sender of the link is not known.\nOpen it?" % (action, target), True)
         if reply in DECLINED:
             question_declined(action, target)
     if reply is None:

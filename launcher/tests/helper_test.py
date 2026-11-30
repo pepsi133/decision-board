@@ -1876,6 +1876,13 @@ class QuestionLimitTest(Case):
         self.assertIn("giving up after %d" % self.helper.ASK_SECONDS, self.helper.ASK_SCRIPT)
         self.assertIn("Popup($env:BOARD_LAUNCHER_NOTE, %d," % self.helper.ASK_SECONDS, self.helper.ASK_POWERSHELL)
 
+    def test_the_question_says_that_the_sender_of_the_link_is_not_known(self):
+        self.open("claude/sample-project")
+        self.assertEqual(len(self.asked), 1)
+        self.assertIn("A link asks to open claude/sample-project on this computer.", self.asked[0])
+        self.assertIn("The sender of the link is not known.", self.asked[0])
+        self.assertTrue(self.asked[0].rstrip().endswith("Open it?"), self.asked[0])
+
     def test_the_log_line_of_a_declined_question_holds_the_entry_and_no_sender(self):
         self.open("claude/sample-project")
         self.assertRegex((self.marks / "log").read_text(), r"\A\S+ refused \(not confirmed: cancelled\) claude/sample-project\n\Z")
