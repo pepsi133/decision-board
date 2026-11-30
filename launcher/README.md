@@ -16,7 +16,7 @@ in this folder. You install the helper yourself. An agent never runs the install
 
 ## Platform support
 
-- Windows with WSL and Windows Terminal: supported.
+- Windows with WSL and Windows Terminal: supported. The install and uninstall scripts are not yet tested by an independent run.
 - macOS with iTerm: built for macOS, not yet tested by an independent run.
 - Plain Linux: no confirm window is possible, so an entry that asks first does not open.
 
@@ -272,7 +272,7 @@ update.
 from `PYTHONPATH` or from your user site folder. The macOS application starts the helper the same
 way, and the helper starts itself the same way inside the tab.
 
-It copies the helper to `~/.local/share/board-launcher/` and saves the full paths of `wt.exe` and
+The install script copies the helper to `~/.local/share/board-launcher/` and saves the full paths of `wt.exe` and
 `powershell.exe` beside it, because the folder of `wt.exe` is not on `PATH` when Windows starts the
 helper. If you have no
 configuration file, it creates one from `helper/config.example.json`. Install again after the
@@ -410,9 +410,9 @@ Chrome gives a second barrier: it asks before a page opens an external program, 
 On Windows, the URL goes into a command line, and a caller other than Chrome can put quotes in it
 to add arguments
 ([Microsoft's warning](https://learn.microsoft.com/en-us/previous-versions/windows/internet-explorer/ie-developer/platform-apis/aa767914(v=vs.85))).
-`conhost.exe --headless` also replaces `%NAME%` in the URL with the value of that variable, and a
-value with a space adds arguments too.
-The helper refuses every call that has more than one argument. An added argument comes after the
+On Windows, `%NAME%` in a link is replaced by the value of that environment variable before the
+helper reads the link, and a value with a space adds arguments too.
+The helper refuses every call with a link that has more than one argument. An added argument comes after the
 URL, so an option is never the first argument. `--run` takes two names and looks both up in your
 configuration. `--check`, `--report` and `--test-link` start nothing.
 

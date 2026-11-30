@@ -50,7 +50,7 @@ Each point is in `launcher/helper/board_launcher.py`, and `launcher/tests/helper
   on Windows, `do shell script` in the macOS handler application, and the quoted command text that
   the helper gives to iTerm. The fixed `sh -c` script that keeps a failed tab open is a fourth place.
 - The second argument on Windows. A caller other than the browser can add quotes to the URL. Check
-  that `--run`, `--check` and `--report` give such a caller nothing.
+  that `--run`, `--check`, `--report` and `--test-link` give such a caller nothing.
 - Trust in the configuration file and in `install.json`: symbolic links, a race between the check
   and the read, a parent folder higher in the path that other users can write, the environment
   variables that move the configuration and the state folder.

@@ -118,6 +118,7 @@ python3 scripts/validate-plugin.py
 for t in tests/*-test.js tests/*-test.mjs; do echo "Running $t"; node "$t" > /dev/null || echo FAIL "$t"; done
 python3 -m unittest discover -s launcher/tests -p '*_test.py'
 find . -name '*.sh' -not -path './.ai_local/*' -exec bash -n {} \;
+bash -n .githooks/pre-push
 ```
 
 The tests need Node 18 or later, Python 3 and bash, and no packages. They start no terminal, no

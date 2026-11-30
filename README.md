@@ -77,8 +77,7 @@ You can also comment on one card without Send: select text inside the card, writ
 Each watcher tool call is a model turn, and the watcher's context grows over its run. The figures count calls,
 not measured tokens. When a watcher reaches its poll limit it stops, and no new watcher starts until you ask the
 agent to watch again; the status strip then shows that the window ended. The strip shows the window of the
-last watcher the agent started; it does not prove that the watcher still runs. A page published before version
-0.9.0 cannot post comments: the agent republishes it ("Change the page" in `references/build.md`).
+last watcher the agent started; it does not prove that the watcher still runs. A page that cannot post comments says so after a Send: the agent republishes it ("Change the page" in `references/build.md`).
 
 ## Layout
 
@@ -166,7 +165,7 @@ From the repository root, which is also the plugin root:
 for t in tests/*-test.js tests/*-test.mjs; do node "$t" > /dev/null || echo FAIL "$t"; done
 ```
 
-The tests need only Node 18 or later, no packages. Each exits with 1 when a check fails. The helper
+The tests need Node 18 or later and bash, no packages. Each exits with 1 when a check fails. The helper
 in `launcher/` has Python tests of its own, and they start no program:
 
 ```
@@ -178,7 +177,7 @@ python3 -m unittest discover -s launcher/tests -p '*_test.py'
   the cards document, the groups and the sort order, what Send takes and the batch it
   writes, and the text formatter. `render-test.js` runs the links, tags and age line of a card,
   the reference sanitizer, and the list of places that write HTML against a small DOM stub.
-  `cuts-test.js` checks that removed features stay removed. `due-test.js` covers the due dates,
+  `cuts-test.js` checks that features the board does not have stay out of the page and the script. `due-test.js` covers the due dates,
   the week start and the Due today strip, `groups-test.js` the groups and the sort.
   `controls-test.js` covers the quick controls. `tests/time-test.js` covers the time stamps, the
   zone and DST. They take another page file as their first argument.
