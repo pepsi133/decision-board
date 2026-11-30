@@ -141,6 +141,9 @@ The helper uses `SHELL` only when it is the full path of `bash`, `zsh`, `sh`, `d
 `/bin` or `/usr/bin`. For each other value it uses the shell of your user account with the same
 rule, and then `/bin/bash`.
 If the command fails, the tab stays open and shows the status.
+If the command ends with status 0, the shell in the tab ends, and the terminal usually closes the tab.
+So an entry with a short command, for example `ls -l`, shows no output. Use an entry that keeps running, for example an agent session or a shell, when
+you want to keep the tab.
 
 `board_launcher.py --check` prints one line for each entry, or the first error. The line shows
 the words that the entry runs, its folder, and if a question comes first.
