@@ -66,7 +66,7 @@ ok("failed sources of cards/main: one entry per source, a line with the time and
 ok("the page reads the cards collection and shows the cards in groups; Done is a folded group", () => {
   const src = fs.readFileSync(pageFile, "utf8");
   assert.match(src, /var COLS = \[\["cards", cardDocs\],/);
-  assert.ok(!/\["items", items\]|collection\("items"\)/.test(src), "the items collection is no longer read");
+  assert.ok(!/\["items", items\]|collection\("items"\)/.test(src), "the items collection is not read");
   assert.ok(src.includes("var groups = groupCards(vis, now);") && src.includes("renderGroups(groups);"));
   assert.ok(src.includes('h("details", { class: "grp" }'), "a group for done cards is folded");
   assert.ok(src.includes('var fold = c.el.closest("details.grp");'), "a tap on a card in a folded group unfolds it");

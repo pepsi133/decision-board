@@ -332,16 +332,16 @@ ok("map: map keys due, priority, summary and draft fill the card; an override st
 });
 ok("map: an 8-digit real date of the years 1970 to 2999 is YYYYMMDD in due and created; other digits below 1000000000 are no date; epoch seconds still read", () => {
   const was = process.env.BOARD_NOW;
-  process.env.BOARD_NOW = "2026-11-25T12:00:00Z";
+  process.env.BOARD_NOW = "2026-01-25T12:00:00Z";
   try {
     const M2 = Object.assign({}, MAP, { due: "due_on" });
-    for (const v of ["20261120", 20261120, " 20261120 ", "19700101"]) {
+    for (const v of ["20260120", 20260120, " 20260120 ", "19700101"]) {
       const r = one({ due_on: v, created_at: v }, M2);
       assert.equal(r.code, 0, r.text);
       const s = String(v).trim(), day = s.slice(0, 4) + "-" + s.slice(4, 6) + "-" + s.slice(6);
       assert.deepEqual([r.cards[0].due, r.cards[0].first_asked.date, r.details.notes], [day, day, []], JSON.stringify(v));
     }
-    for (const v of ["20261340", 20261340, "12345", 12345, "999999999", "20261120.5", "01000101", "99991231", "19691231"]) {
+    for (const v of ["20261340", 20261340, "12345", 12345, "999999999", "20260120.5", "01000101", "99991231", "19691231"]) {
       const d = one({ due_on: v }, M2);
       assert.equal(d.code, 0, d.text);
       assert.deepEqual(["due" in d.cards[0], d.details.notes], [false, ["note: 1: due not read"]], JSON.stringify(v));

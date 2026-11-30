@@ -164,12 +164,12 @@ ok("cardState: one parameter; linger keeps a card's old state; a snooze holds un
 });
 ok("snooze days: +1 day, +1 week across a month end and the end of DST; a picked day must be after today and within a year", () => {
   assert.equal(P.snoozeDay("2026-10-24", "day"), "2026-10-25");
-  assert.equal(P.snoozeDay("2026-11-27", "week"), "2026-12-04");
-  assert.equal(P.snoozeDay("2026-11-27", "x"), "");
-  assert.equal(P.snoozeOk("2026-11-28", "2026-11-27"), true);
-  assert.equal(P.snoozeOk("2026-11-27", "2026-11-27"), false);
-  assert.equal(P.snoozeOk("2027-11-29", "2026-11-27"), false);
-  assert.equal(P.snoozeOk("2026-02-30", "2026-11-27"), false);
+  assert.equal(P.snoozeDay("2026-01-27", "week"), "2026-02-03");
+  assert.equal(P.snoozeDay("2026-01-27", "x"), "");
+  assert.equal(P.snoozeOk("2026-01-28", "2026-01-27"), true);
+  assert.equal(P.snoozeOk("2026-01-27", "2026-01-27"), false);
+  assert.equal(P.snoozeOk("2027-01-29", "2026-01-27"), false);
+  assert.equal(P.snoozeOk("2026-02-30", "2026-01-27"), false);
 });
 ok("tagsOf and tagPatch: the card's tags, minus off, plus on; tabs, chips and group matches use them", () => {
   setup({ tabs: [{ id: "sec", match: { tags: ["security"] } }] });

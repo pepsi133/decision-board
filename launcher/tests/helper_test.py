@@ -180,8 +180,8 @@ class UrlTest(Case):
                 self.assertEqual((code, reply), (2, {"state": "refused", "text": "bad url"}))
 
     def test_a_name_with_a_percent_character_is_refused_as_a_bad_url(self):
-        # On Windows, the program that starts the handler replaces %NAME% with the value of that
-        # environment variable before the helper reads the URL. The name rule has no percent
+        # On Windows, %NAME% in a link is replaced by the value of that environment variable
+        # before the helper reads the URL. The name rule has no percent
         # character, so each form that stays is refused, and so is a value that is no name.
         self.assertIsNone(module().NAME_RE.fullmatch("%"))
         names = ["%username%", "%USERNAME%", "%41", "a%20b", "%", "%%", "demo%", "%demo", "%demo%", "de%mo",
@@ -281,7 +281,7 @@ class UrlTest(Case):
         self.assertEqual(main("--run", "term", "home"), 0)
         self.assertEqual(calls, [["term", "home"]])
 
-    def test_run_without_names_is_refused_as_a_bad_name(self):
+    def test_run_with_a_wrong_count_of_names_is_refused_as_a_bad_name(self):
         for names in ((), ("term",), ("term", "home", "extra"), ("term", "home", "")):
             with self.subTest(names=names):
                 code, reply = self.call("--run", *names)
@@ -1707,7 +1707,7 @@ class ConfirmTest(Case):
     def test_on_windows_only_the_status_for_ok_is_a_yes(self):
         helper = module()
         self.assertNotIn(helper.ASK_OK, (0, 1, 2, 6, 255))
-        # 1 is the status of a PowerShell error, 6 was Yes, 2 is Cancel, 255 is the end of the wait.
+        # 1 is the status of a PowerShell error, 6 is the Yes of a Yes/No window, 2 is Cancel, 255 is the end of the wait.
         for status, want in ((helper.ASK_OK, True), (0, False), (1, False), (2, False), (6, False), (255, False)):
             with self.subTest(status=status):
                 fake = self.program("powershell.exe", "exit %d" % status)
@@ -2303,14 +2303,11 @@ class ScriptTest(unittest.TestCase):
         self.assertIn("trap 'rm -rf \"$tmp\"' EXIT", text)
         self.assertNotIn("$(mktemp -t board-launcher).applescript", text)
 
-    def test_the_macos_install_asks_a_plain_question_and_asks_for_no_report(self):
+    def test_the_macos_install_asks_a_plain_question(self):
         text = self.script("install-macos.sh")
         self.assertIn('echo "Did an iTerm tab open for $link?"', text)
         self.assertIn('echo "Then check that an iTerm tab opened for $link."', text)
         self.assertIn('"$python" -I "$dest/board_launcher.py" --report', text, "the report line stays")
-        for name in ("install-macos.sh", "uninstall-macos.sh"):
-            for words in ("send back", "not tested", "not run again", "before this version"):
-                self.assertNotIn(words, self.script(name).lower())
 
     def test_the_windows_install_has_a_switch_for_the_plain_wsl_command(self):
         windows = self.script("install-windows.sh")

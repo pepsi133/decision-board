@@ -42,7 +42,7 @@ ok("states: open, unsent, sent, waiting on agent, changed, closed; counts come f
   board([item("o"), item("u"), item("s"), item("q"), item("c", { rev: 2 }), item("x", { status: "closed" }), item("n", { options: [] }), item("a", { status: "answered" })],
     { u: {}, s: { sent: true }, q: { choice: "", note: "why?", sent: true }, c: { sent: true, rev: 1 }, n: { choice: "", note: "fine", sent: true } });
   assert.deepEqual(plain(["o", "u", "s", "q", "c", "x", "n", "a"].map((id) => P.stateOf(P.items.get(id)))),
-    ["open", "unsent", "sent", "waiting", "changed", "closed", "sent", "open"], "answered is no status any more");
+    ["open", "unsent", "sent", "waiting", "changed", "closed", "sent", "open"], "answered is no status");
   assert.deepEqual(plain(["o", "u", "s", "q", "c", "x", "n", "a"].map((id) => P.isDone(P.items.get(id)))), [false, false, true, false, false, true, true, false]);
   assert.equal(P.openCount(), 3);
   assert.equal(P.unsentCount(), 1);

@@ -355,7 +355,7 @@ ok("a batch id that is not a batch id never reaches a printed line: skipped in t
   assert.deepEqual(wt.lines, [ACKED], "waiting prints its one line only: the watcher does exactly what its one line says");
   assert.ok(rd.lines.some((l) => l.startsWith(`batch ${ACKED} `)), rd.text);
   assert.deepEqual([Object.keys(st(b).pending).filter((k) => k.startsWith("batches/")), Object.keys(st(b).unlogged)], [["batches/" + ACKED], [ACKED]]);
-  // waiting --count, with the junk beside a valid batch and beside none: the same lines exactly.
+  // waiting --count, with the junk beside a valid batch and beside none: the lines are equal in both cases.
   const wf = path.join(b.board, "watch.json"), WAIT_SH = path.resolve(here, "..", "skills", "decision-board", "assets", "wait.sh");
   // The watcher's dump folder is watch-dump beside the watch file: a copy of the dump.
   const wd = path.join(b.board, "watch-dump"), watchDump = () => { fs.rmSync(wd, { recursive: true, force: true }); fs.cpSync(dumpNow(b), wd, { recursive: true }); return wd; };

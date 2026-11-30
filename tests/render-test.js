@@ -455,7 +455,7 @@ ok("the header counts the cards that need the operator; the info count is apart 
   Q.clockMs = () => Date.UTC(2026, 10, 13);
   const src = fs.readFileSync(pageFile, "utf8");
   assert.ok(src.includes('<button id="needbox" class="need" type="button" title="Go to the next card that needs you" aria-disabled="true">Needs you <b id="c-need">0</b></button><span id="infobox" class="info" hidden>Info <b id="c-info">0</b></span><span>Unsent <b id="c-unsent">0</b></span>'));
-  assert.ok(!src.includes("c-open"), "the old open count is gone from the header");
+  assert.ok(!src.includes("c-open"), "the header has no open count");
   Q.render();
   assert.deepEqual([qids["c-need"].textContent, qids.needbox.classList.contains("on"), qids.infobox.hidden], ["0", false, true], "an empty board");
   const dec = Q.coerce("item", { id: "a", title: "T", options: ["Yes", "No"] }), info = Q.coerce("item", { id: "i", title: "News", kind: "info" });

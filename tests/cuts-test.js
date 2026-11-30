@@ -34,7 +34,7 @@ ok("the script has no remove, no --version, no Board items report path, no respo
   const skillMd = fs.readFileSync(path.join(skill, "SKILL.md"), "utf8");
   assert.ok(!/--version|node S remove|Board items|\[no-copy\]/.test(skillMd));
 });
-ok("the old watcher brief is gone; the watch brief and wait.sh are back, and wait.sh has no network client", () => {
+ok("the page holds no watcher brief; the script has the watch brief and wait.sh, and wait.sh has no network client", () => {
   assert.equal(fs.existsSync(path.join(skill, "references", "watcher.md")), false);
   assert.ok(fs.existsSync(path.join(skill, "references", "watch.md")));
   assert.ok(!/curl|wget|https?:/.test(fs.readFileSync(path.join(skill, "assets", "wait.sh"), "utf8")));
@@ -72,10 +72,10 @@ ok("page times come only from the time section and the clock helpers", () => {
   const refresh = fs.readFileSync(path.join(__dirname, "..", "skills", "board-refresh", "scripts", "refresh.mjs"), "utf8");
   assert.ok(!refresh.includes("toISOString(") && !/\.get(Full)?(Year|Month|Date|Day|Hours|Minutes|Seconds|Milliseconds|TimezoneOffset)\(/.test(refresh), "refresh.mjs");
 });
-ok("the old Done box is gone: no #cards, #done, #donelist or #donesum", () => {
+ok("the page has no Done box: no #cards, #done, #donelist or #donesum", () => {
   assert.ok(!/id="cards"|id="done"|id="donelist"|id="donesum"|\$\("done"\)|\$\("cards"\)/.test(src));
 });
-ok("quick controls write no HTML and keep the old cut names away", () => {
+ok("quick controls write no HTML and use none of the names that the page does not have", () => {
   assert.ok(!src.includes("setSwitch"));
   for (const name of ["switchRow", "renderControls", "setControl", "saveControls", "renderNotOurs"]) assert.ok(src.includes("  function " + name + "("), name);
   const i = src.indexOf("  function renderControls"), j = src.indexOf("\n  function ", i + 1);
