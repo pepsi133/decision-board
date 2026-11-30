@@ -112,7 +112,7 @@ entry, and the example writes it so that you see the key.
 | `tmux.<name>` | Attaches to the session, or creates it. `session` defaults to the name and matches `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. A dot is not allowed, because tmux reads it as a separator. `cwd` is the folder of a new session. |
 | `ssh.<name>` | Runs `ssh -- <destination>` in a new tab. `port` is optional, for example `"port": 22`, and adds `-p <port>` before the `--`. |
 | `claude.<name>` | Runs `claude` with `args` in the folder `cwd`, in a new tab. |
-| `ide.<name>` | Runs `ide_command` with `path` as the last word. No terminal tab. `path` is absolute: `/…`, `~/…`, `C:\…` or `\\wsl.localhost\…`. |
+| `ide.<name>` | Runs `ide_command` with `path` as the last word. No terminal tab. The IDE starts detached, in a session of its own (`start_new_session`), not under a terminal and not under the helper or the macOS handler application: ending either does not end the IDE. `path` is absolute: `/…`, `~/…`, `C:\…` or `\\wsl.localhost\…`. |
 | `confirm` in an entry | `true` makes the helper ask you in a window before it opens that entry. `false` opens the entry with one click. The default is in the next table. An explicit value always wins. |
 | `ide_command` | The words that start your IDE. Necessary for `ide`. |
 | `claude_command` | The words that start Claude Code. Default `["claude"]`. |
