@@ -328,6 +328,24 @@ The uninstall keeps these items, and its last lines name them:
 - The permission of Board Launcher to control iTerm. `tccutil reset AppleEvents local.board-launcher`
   removes it.
 
+### What macOS asks for
+
+macOS asks one time if Board Launcher can control iTerm. See the steps above.
+
+On macOS, write `ide_command` with `open`, so that macOS starts the IDE and not the helper:
+
+```json
+"ide_command": ["open", "-na", "PyCharm", "--args"]
+```
+
+A test on a Mac with this form opened the IDE on the project folder, and no macOS prompt appeared.
+Before the test, `tccutil reset SystemPolicyDownloadsFolder local.board-launcher` ran, so that an
+earlier folder permission of Board Launcher could not hide a prompt. The test used PyCharm, which
+was closed before the click. Replace `PyCharm` with the name of your IDE.
+
+With the IDE program itself in `ide_command`, a Mac once asked to let Board Launcher access the
+Downloads folder. The cause is not known.
+
 ## Security
 
 The list in your configuration limits what opens. It does not limit who asks.
