@@ -16,7 +16,7 @@ The guardrails and tests of the helper are not independent evidence. A reviewer 
 the code must attack the helper and show that only configured commands can run.
 
 The helper is built for macOS, and it is not yet tested by an independent run there. The tests in
-`launcher/tests/` read the macOS install scripts as text, and CI runs on Linux only. The README of
+`launcher/tests/` read the macOS install scripts as text, and CI runs the tests on Linux and on macOS. The README of
 the launcher states the same under "Platform support".
 
 ## Guardrails of the helper

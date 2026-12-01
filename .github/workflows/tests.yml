@@ -4,7 +4,10 @@
 # Runs scripts/validate-plugin.py (Python standard library only), checks the
 # syntax of every shell script, and runs the node tests and the Python tests of
 # the launcher. The tests start no terminal, no tmux, no PowerShell and no
-# window, so they need only node, python3 and bash. No security scan runs here.
+# window, so they need only node, python3 and bash. The job runs on Linux and on
+# macOS. On both, the shell scripts are checked with /bin/bash, which is bash 3.2
+# on macOS, the oldest bash that a user runs the install scripts with.
+# No security scan runs here.
 # ============================================================================
 
 name: Tests
@@ -23,8 +26,13 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +57,7 @@ jobs:
           set -euo pipefail
           while IFS= read -r -d '' script; do
             echo "Checking $script"
-            bash -n "$script"
+            /bin/bash -n "$script"
           done < <(find . -path ./.git -prune -o -type f \( -name '*.sh' -o -path './.githooks/*' \) -print0)
 
       - name: Run plugin tests (node)

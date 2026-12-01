@@ -165,7 +165,7 @@ From the repository root, which is also the plugin root:
 for t in tests/*-test.js tests/*-test.mjs; do node "$t" > /dev/null || echo FAIL "$t"; done
 ```
 
-The tests need Node 24 and bash, no packages. Node 24 is the version that CI uses.
+The tests need Node 24 and bash, no packages. Node 24 is the version that CI uses. CI runs the same steps on Linux and on macOS.
 Each exits with 1 when a check fails. The helper in `launcher/` has Python tests
 of its own, and they start no program:
 
