@@ -21,8 +21,8 @@ ok("config: link_hosts keeps hosts with two labels or more, lower case, like dom
 });
 ok("a launch key is an action of the list and a name of a-z 0-9 -; the page builds the URL, at most max.launch", () => {
   const key = (action, name) => P.launchProblem({ action, name });
-  for (const a of ["term", "tmux", "ssh", "claude", "ide"]) assert.equal(key(a, "demo-1"), "");
-  const act = "action: not one of term, tmux, ssh, claude, ide", nm = "name: use 1 to 64 of a-z 0-9 -";
+  for (const a of ["term", "tmux", "ssh", "agent", "ide"]) assert.equal(key(a, "demo-1"), "");
+  const act = "action: not one of term, tmux, ssh, agent, ide", nm = "name: use 1 to 64 of a-z 0-9 -";
   for (const a of ["", "TMUX", "run", "https", "tmux/x", "vscode", 5, undefined]) assert.equal(key(a, "demo"), act, String(a));
   for (const n of ["", "Demo", "a b", "a/b", "a.b", "a_b", "../x", "a?x=1", "a#b", "a%20b", "user@host", "a;id", "$(id)", "a".repeat(65), 5, undefined]) assert.equal(key("tmux", n), nm, String(n));
   assert.equal(key("tmux", "a".repeat(64)), "");
@@ -32,7 +32,7 @@ ok("a launch key is an action of the list and a name of a-z 0-9 -; the page buil
     { action: "tmux", name: "demo", url: "vscode://file/x", href: "https://example.com/" }]),
     [{ href: "board-launcher://tmux/demo", text: "Open", key: "tmux/demo", labelled: true }, { href: "board-launcher://ssh/lab-vm-01", text: "ssh/lab-vm-01", key: "ssh/lab-vm-01", labelled: false },
       { href: "board-launcher://tmux/demo", text: "tmux/demo", key: "tmux/demo", labelled: false }], "a url or href field of a key is not read");
-  assert.deepEqual(shown([{ action: "claude", name: "p", label: "term/home" }]), [{ href: "board-launcher://claude/p", text: "claude/p", key: "claude/p", labelled: false }],
+  assert.deepEqual(shown([{ action: "agent", name: "p", label: "term/home" }]), [{ href: "board-launcher://agent/p", text: "agent/p", key: "agent/p", labelled: false }],
     "a label that reads like another key is not shown");
   assert.equal(shown([{ action: "tmux", name: "demo", label: "tmux/demo" }])[0].labelled, true, "also a label equal to the key");
   assert.equal(P.launchLabel("x".repeat(200)).length, 60);
@@ -59,9 +59,9 @@ ok("launchLabel: a blank-looking character becomes a space, and runs of spaces b
   assert.equal(P.launchLabel("Open\u2800\u2800 \u3164the   session\u2800"), "Open the session");
   assert.equal(P.launchLabel("Open" + "\u2800".repeat(80) + "tmux/demo"), "Open tmux/demo", "blanks cannot push text out of the 60 characters");
   assert.equal(P.launchLabel("Zażółć gęślą jaźń 日本語 ok"), "Zażółć gęślą jaźń 日本語 ok", "letters of any script stay");
-  const shown = (label) => plain(P.validLaunch(P.coerce("item", { id: "a", launch: [{ action: "claude", name: "p", label }] })))[0];
-  assert.deepEqual(shown("\u2800\u3164"), { href: "board-launcher://claude/p", text: "claude/p", key: "claude/p", labelled: false });
-  assert.deepEqual(shown("term\u2800/\u3164home"), { href: "board-launcher://claude/p", text: "claude/p", key: "claude/p", labelled: false }, "blanks inside a key-like label do not hide it");
+  const shown = (label) => plain(P.validLaunch(P.coerce("item", { id: "a", launch: [{ action: "agent", name: "p", label }] })))[0];
+  assert.deepEqual(shown("\u2800\u3164"), { href: "board-launcher://agent/p", text: "agent/p", key: "agent/p", labelled: false });
+  assert.deepEqual(shown("term\u2800/\u3164home"), { href: "board-launcher://agent/p", text: "agent/p", key: "agent/p", labelled: false }, "blanks inside a key-like label do not hide it");
 });
 ok("launchLabel: the cut at 60 characters counts code points and never splits a pair", () => {
   const A = "\u{1F600}", B = "\u{20BB7}";
@@ -74,11 +74,11 @@ ok("launchLabel: the cut at 60 characters counts code points and never splits a 
   assert.equal(P.launchLabel("x".repeat(59) + " y"), "x".repeat(59), "a space at the cut goes");
 });
 ok("launchMimic: a label that reads like the action/name of another key", () => {
-  const yes = [["term/home", "claude/p"], ["Term / Home", "claude/p"], ["\uFF54\uFF45\uFF52\uFF4D\uFF0F\uFF48\uFF4F\uFF4D\uFF45", "claude/p"], ["term\u2215home", "claude/p"], ["term\u2044home", "claude/p"],
-    ["term\\home", "claude/p"], ["tmux/demo2", "tmux/demo"], ["tmux/dem", "tmux/demo"], ["run ssh/prod now", "tmux/demo"], ["tmux/demo or ide/x", "tmux/demo"], ["(claude/q)", "claude/p"], ["ide/", "ide/x"]];
+  const yes = [["term/home", "agent/p"], ["Term / Home", "agent/p"], ["\uFF54\uFF45\uFF52\uFF4D\uFF0F\uFF48\uFF4F\uFF4D\uFF45", "agent/p"], ["term\u2215home", "agent/p"], ["term\u2044home", "agent/p"],
+    ["term\\home", "agent/p"], ["tmux/demo2", "tmux/demo"], ["tmux/dem", "tmux/demo"], ["run ssh/prod now", "tmux/demo"], ["tmux/demo or ide/x", "tmux/demo"], ["(agent/q)", "agent/p"], ["ide/", "ide/x"]];
   for (const [label, key] of yes) assert.equal(P.launchMimic(label, key), true, label + " on " + key);
-  const no = [["tmux/demo", "tmux/demo"], ["Open tmux/demo now", "tmux/demo"], ["TMUX / demo", "tmux/demo"], ["Open the session", "tmux/demo"], ["xterm/home", "claude/p"], ["and/or", "claude/p"],
-    ["term home", "claude/p"], ["", "claude/p"]];
+  const no = [["tmux/demo", "tmux/demo"], ["Open tmux/demo now", "tmux/demo"], ["TMUX / demo", "tmux/demo"], ["Open the session", "tmux/demo"], ["xterm/home", "agent/p"], ["and/or", "agent/p"],
+    ["term home", "agent/p"], ["", "agent/p"]];
   for (const [label, key] of no) assert.equal(P.launchMimic(label, key), false, label + " on " + key);
   for (const a of P.SCHEMA.launchActions) assert.equal(P.launchMimic(a + "/zz", "tmux/demo"), true, a);
 });

@@ -1331,7 +1331,7 @@ ok("sync: a launch key holds an action of the list and a plain name, never a URL
   const bad = [{ action: "run", name: "demo" }, { action: "tmux", name: "Demo" }, { action: "tmux", name: "a/b" }, { action: "tmux" },
     { action: "tmux", name: "demo", url: "vscode://file/x" }, { action: "tmux", name: "demo", label: 5 }];
   assert.deepEqual(sync(b, [mk({ id: "bad-launch", title: "T", launch: bad })]).lines, ["bad-launch: launch[4].url: unknown field", "bad-launch: launch[5].label: not text",
-    "bad-launch: launch[0].action: not one of term, tmux, ssh, claude, ide", "bad-launch: launch[1].name: use 1 to 64 of a-z 0-9 -", "bad-launch: launch[2].name: use 1 to 64 of a-z 0-9 -",
+    "bad-launch: launch[0].action: not one of term, tmux, ssh, agent, ide", "bad-launch: launch[1].name: use 1 to 64 of a-z 0-9 -", "bad-launch: launch[2].name: use 1 to 64 of a-z 0-9 -",
     "bad-launch: launch[3].name: use 1 to 64 of a-z 0-9 -"]);
   assert.deepEqual(sync(b, [mk({ id: "bad-launch", title: "T", launch: "board-launcher://tmux/demo" })]).lines, ["bad-launch: launch: not a list"]);
   assert.deepEqual(sync(b, [mk({ id: "bad-launch", title: "T", launch: { action: "tmux", name: "demo" } })]).lines, ["bad-launch: launch: not a list"]);
@@ -1347,7 +1347,7 @@ ok("sync: a launch key holds an action of the list and a plain name, never a URL
   const c1 = g([{ action: "tmux", name: "demo", label: "Open the session" }, { action: "term", name: "sample-project" }]);
   assert.deepEqual([c1.launch, c1.rev], [[{ action: "tmux", name: "demo", label: "Open the session" }, { action: "term", name: "sample-project" }], 2], "keys added: a new question");
   assert.equal(g([{ action: "tmux", name: "demo", label: "Open the session" }, { action: "term", name: "sample-project" }]).rev, 2, "the same keys again: the same question");
-  assert.equal(g([{ action: "claude", name: "demo", label: "Open the session" }, { action: "term", name: "sample-project" }]).rev, 3, "another target under the same label is a new question");
+  assert.equal(g([{ action: "agent", name: "demo", label: "Open the session" }, { action: "term", name: "sample-project" }]).rev, 3, "another target under the same label is a new question");
   assert.equal(g().rev, 4, "keys taken away: a new question");
 });
 ok("sync: a link is https:, without a user name or password, on link_hosts or a subdomain; the stored url is normalised", () => {

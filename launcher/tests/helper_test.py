@@ -26,7 +26,7 @@ CONFIG = {
     "term": {"home": {}, "build": {"cwd": "/srv/work", "argv": ["make", "all targets"]}},
     "tmux": {"demo": {"session": "Demo_1", "cwd": "/srv/work"}, "plain": {}},
     "ssh": {"lab-vm-01": {"destination": "user@lab-vm-01", "port": 2222}},
-    "claude": {"sample-project": {"cwd": "/srv/sample", "args": ["--continue"]}},
+    "agent": {"sample-project": {"agent": "claude", "cwd": "/srv/sample", "args": ["--continue"]}},
     "ide": {"sample-project": {"path": "/srv/sample project"}},
     "ide_command": ["ide-bin", "--flag"],
 }
@@ -325,7 +325,7 @@ class UrlTest(Case):
         self.assertEqual(self.real("board-launcher://term/home")[1]["text"], "too fast")
         self.age("last")
         self.assertEqual(self.real("board-launcher://ide/sample-project")[0], 0)
-        self.assertEqual(self.real("board-launcher://claude/sample-project")[1]["text"], "too fast")
+        self.assertEqual(self.real("board-launcher://agent/sample-project")[1]["text"], "too fast")
 
     def test_a_burst_of_unlisted_names_does_not_block_a_listed_one_and_shows_one_message(self):
         for i in range(5):
@@ -445,7 +445,7 @@ class UrlTest(Case):
         self.assertTrue((self.state / "board-launcher" / "log").read_text().endswith(" ok tmux/demo\n"))
 
     def test_a_dry_run_takes_no_slot_and_writes_no_slot_file(self):
-        for url in ("board-launcher://tmux/demo", "board-launcher://claude/sample-project"):
+        for url in ("board-launcher://tmux/demo", "board-launcher://agent/sample-project"):
             self.assertEqual(self.call(url, fresh=False)[0], 0)
         self.assertEqual(sorted(p.name for p in (self.state / "board-launcher").iterdir()), ["log"])
 
@@ -637,8 +637,27 @@ class RunTest(Case):
     def test_ssh_puts_the_destination_after_a_double_dash(self):
         self.assertEqual(self.run_argv("ssh", "lab-vm-01"), (["ssh", "-p", "2222", "--", "user@lab-vm-01"], None))
 
-    def test_claude(self):
-        self.assertEqual(self.run_argv("claude", "sample-project"), (["claude", "--continue"], self.sample))
+    def test_agent(self):
+        self.assertEqual(self.run_argv("agent", "sample-project"), (["claude", "--continue"], self.sample))
+
+    def test_agent_runs_the_words_of_its_agent_then_its_args(self):
+        self.write(dict(CONFIG, agents={"claude": ["claude"], "copilot": ["copilot", "--fast"]},
+                        agent={"a": {"agent": "claude", "cwd": self.sample},
+                               "b": {"agent": "copilot", "cwd": self.sample, "args": ["-x"]}}))
+        self.assertEqual(self.run_argv("agent", "a"), (["claude"], self.sample))
+        self.assertEqual(self.run_argv("agent", "b"), (["copilot", "--fast", "-x"], self.sample))
+
+    def test_the_default_of_agents_is_claude(self):
+        self.write(dict(CONFIG, agent={"a": {"agent": "claude", "cwd": self.sample}}))
+        self.assertEqual(self.run_argv("agent", "a"), (["claude"], self.sample))
+
+    def test_the_action_agent_opens_in_each_terminal(self):
+        for terminal in ("windows-terminal", "iterm", {"argv": ["term", "-e"]}):
+            with self.subTest(terminal=terminal):
+                self.write(dict(CONFIG, terminal=terminal, wt_path="/opt/wt.exe"))
+                code, reply = self.call("board-launcher://agent/sample-project", env={"WSL_DISTRO_NAME": "Test"})
+                self.assertEqual(code, 0, reply)
+                self.assertIn("agent sample-project", " ".join(reply["argv"]))
 
     def test_ide_and_unlisted_names_are_refused(self):
         self.assertEqual(self.call("--run", "ide", "sample-project")[0], 2)
@@ -654,6 +673,21 @@ class ConfigTest(Case):
         self.assertEqual((code, reply["state"]), (1, "error"), reply)
         return reply["text"]
 
+    def test_an_agents_key_replaces_the_default(self):
+        text = self.refused_config(dict(CONFIG, agents={"copilot": ["copilot"]}))
+        self.assertIn("agent.sample-project: the agent claude is not a key of agents", text)
+
+    def test_the_old_keys_get_one_fixed_text(self):
+        for patch in ({"claude": {"x": {"cwd": "/srv"}}}, {"claude_command": ["claude"]}):
+            with self.subTest(patch=patch):
+                text = self.refused_config(dict(CONFIG, **patch))
+                self.assertIn('is not a key any more: an entry of "claude" is now an entry of "agent"', text)
+                self.assertIn('Move from claude to agent', text)
+
+    def test_a_link_with_the_action_claude_is_refused(self):
+        code, reply = self.call("board-launcher://claude/sample-project")
+        self.assertNotEqual(code, 0, reply)
+
     def test_the_example_file_is_valid(self):
         self.write(EXAMPLE.read_text())
         code, out = self.call("--check")
@@ -662,8 +696,8 @@ class ConfigTest(Case):
 
     def test_check_prints_the_words_the_folder_and_confirm_of_each_entry(self):
         self.write(dict(CONFIG, tmux={"demo": {"session": "Demo_1", "cwd": "/srv/work", "confirm": True}, "plain": {}},
-                        claude={"sample-project": {"cwd": "/srv/sample", "args": ["--continue"]},
-                                "quiet": {"cwd": "/srv/sample", "confirm": False}}))
+                        agent={"sample-project": {"agent": "claude", "cwd": "/srv/sample", "args": ["--continue"]},
+                                "quiet": {"agent": "claude", "cwd": "/srv/sample", "confirm": False}}))
         code, out = self.call("--check")
         self.assertEqual(code, 0, out)
         self.assertEqual(out.splitlines()[:11], [
@@ -672,11 +706,11 @@ class ConfigTest(Case):
             'tmux/demo  runs: ["tmux", "new-session", "-A", "-s", "Demo_1"]  folder: /srv/work  confirm: yes',
             'tmux/plain  runs: ["tmux", "new-session", "-A", "-s", "plain"]  folder: -  confirm: no',
             'ssh/lab-vm-01  runs: ["ssh", "-p", "2222", "--", "user@lab-vm-01"]  folder: -  confirm: yes',
-            'claude/quiet  runs: ["claude"]  folder: /srv/sample  confirm: no',
-            'claude/sample-project  runs: ["claude", "--continue"]  folder: /srv/sample  confirm: yes',
+            'agent/quiet  runs: ["claude"]  folder: /srv/sample  confirm: no',
+            'agent/sample-project  runs: ["claude", "--continue"]  folder: /srv/sample  confirm: yes',
             'ide/sample-project  runs: ["ide-bin", "--flag", "/srv/sample project"]  folder: -  confirm: yes',
             'terminal: ["term", "-e"]',
-            'opens without a question: claude/quiet',
+            'opens without a question: agent/quiet',
             'Each of these starts a command as soon as a link asks for it. '
             'Remove "confirm": false from an entry to get a question first.',
         ])
@@ -685,13 +719,13 @@ class ConfigTest(Case):
         off = {"confirm": False}
         self.write(dict(CONFIG, term={"home": off, "build": dict(off, argv=["make"])}, tmux={"demo": off},
                         ssh={"lab-vm-01": dict(off, destination="user@lab-vm-01")},
-                        claude={"sample-project": dict(off, cwd="/srv/sample")},
+                        agent={"sample-project": dict(off, agent="claude", cwd="/srv/sample")},
                         ide={"sample-project": dict(off, path="/srv/sample")}))
         out = self.call("--check")[1]
         self.assertEqual([line for line in out.splitlines() if line.startswith("opens without a question")], [
             "opens without a question: term/build",
             "opens without a question: ssh/lab-vm-01",
-            "opens without a question: claude/sample-project",
+            "opens without a question: agent/sample-project",
             "opens without a question: ide/sample-project",
         ])
         self.assertEqual(out.count("confirm: no"), 6)
@@ -708,17 +742,17 @@ class ConfigTest(Case):
             "term/sample-project  confirm: yes",
             "tmux/demo  confirm: no",
             "ssh/lab-vm-01  confirm: yes",
-            "claude/sample-project  confirm: yes",
+            "agent/sample-project  confirm: yes",
             "ide/sample-project  confirm: yes",
         ])
         self.assertNotIn("without a question", out)
 
     def test_check_shows_a_command_that_takes_a_prompt_and_hides_no_character(self):
-        self.write({"terminal": "iterm", "claude_command": ["agent"], "claude": {"p": {
-            "cwd": "/srv/a\x1b[2Kb", "args": ["--skip-checks", "-p", "run the task\x1b[2K\nnow \u202e"]}}})
+        self.write({"terminal": "iterm", "agents": {"claude": ["agent"]}, "agent": {"p": {
+            "agent": "claude", "cwd": "/srv/a\x1b[2Kb", "args": ["--skip-checks", "-p", "run the task\x1b[2K\nnow \u202e"]}}})
         code, out = self.call("--check")
         self.assertEqual(out.splitlines()[:2], [
-            'claude/p  runs: ["agent", "--skip-checks", "-p", "run the task\\u001b[2K\\nnow \\u202e"]  folder: /srv/a?[2Kb  confirm: yes',
+            'agent/p  runs: ["agent", "--skip-checks", "-p", "run the task\\u001b[2K\\nnow \\u202e"]  folder: /srv/a?[2Kb  confirm: yes',
             'terminal: iterm',
         ])
         self.assertNotIn("\x1b", out)
@@ -737,7 +771,7 @@ class ConfigTest(Case):
         self.assertEqual(code, 0, out)
         self.assertNotIn("missing folder", out)
         self.assertIn(" folders=ok ", self.call("--report", env={"HOME": home})[1])
-        for action, name in (("term", "sample-project"), ("tmux", "demo"), ("claude", "sample-project")):
+        for action, name in (("term", "sample-project"), ("tmux", "demo"), ("agent", "sample-project")):
             self.assertEqual(self.call("--run", action, name, env={"HOME": home})[1]["cwd"], home)
         self.assertEqual(self.call("board-launcher://ide/sample-project", env={"HOME": home})[1]["argv"][-1], home)
 
@@ -755,7 +789,7 @@ class ConfigTest(Case):
             "term": {"here": {"cwd": str(work)}, "lost": {"cwd": gone, "argv": ["tool"]}, "no-tool": {"cwd": str(work), "argv": ["other-tool", "x"]}},
             "tmux": {"demo": {"cwd": gone}, "plain": {}},
             "ssh": {"lab-vm-01": {"destination": "user@lab-vm-01"}},
-            "claude": {"sample-project": {"cwd": str(work)}},
+            "agent": {"sample-project": {"agent": "claude", "cwd": str(work)}},
             "ide": {"gone": {"path": gone}, "windows": {"path": "C:\\work\\a"}},
             "ide_command": ["tool"],
         })
@@ -772,7 +806,7 @@ class ConfigTest(Case):
             "absent program: term/no-tool needs other-tool, which is not on PATH",
             "missing folder: tmux/demo needs %s" % gone,
             "absent program: ssh/lab-vm-01 needs ssh, which is not on PATH",
-            "absent program: claude/sample-project needs claude, which is not on PATH",
+            "absent program: agent/sample-project needs claude, which is not on PATH",
             "missing folder: ide/gone needs %s" % gone,
             "Edit these entries in %s" % self.config,
         ])
@@ -785,7 +819,7 @@ class ConfigTest(Case):
         self.assertIn("absent program: tmux/plain needs tmux, which is not on PATH", out)
         report = self.call("--report", env=env)[1]
         self.assertIn(" tmux=absent ", report)
-        self.assertIn(" programs=absent(term/no-tool,tmux/demo,tmux/plain,ssh/lab-vm-01,claude/sample-project) ", report)
+        self.assertIn(" programs=absent(term/no-tool,tmux/demo,tmux/plain,ssh/lab-vm-01,agent/sample-project) ", report)
 
     def test_check_adds_no_line_when_each_entry_can_open(self):
         work, gone, env = self.machine()
@@ -827,7 +861,7 @@ class ConfigTest(Case):
         work, gone, env = self.machine()
         code, out = self.call("--report", env=env)
         self.assertEqual((code, out.count("\n")), (0, 1))
-        self.assertIn(" folders=missing(term/lost,tmux/demo,ide/gone) programs=absent(term/no-tool,ssh/lab-vm-01,claude/sample-project) last=[", out)
+        self.assertIn(" folders=missing(term/lost,tmux/demo,ide/gone) programs=absent(term/no-tool,ssh/lab-vm-01,agent/sample-project) last=[", out)
 
     def test_a_missing_folder_at_launch_names_the_entry_and_the_file_to_edit(self):
         work, gone, env = self.machine()
@@ -838,7 +872,7 @@ class ConfigTest(Case):
     def test_report_is_one_line(self):
         code, out = self.call("--report")
         self.assertEqual((code, out.count("\n")), (0, 1))
-        self.assertRegex(out, r"^board-launcher report: os=\S+ python=3\.\d+ .* config=ok\(term=2,tmux=2,ssh=1,claude=1,ide=1\) folders=\S+ programs=\S+ last=\[no launch yet\]")
+        self.assertRegex(out, r"^board-launcher report: os=\S+ python=3\.\d+ .* config=ok\(term=2,tmux=2,ssh=1,agent=1,ide=1\) folders=\S+ programs=\S+ last=\[no launch yet\]")
         self.write("{")
         self.assertIn("config=bad(", self.call("--report")[1])
         self.assertIn(" folders=? programs=? last=[", self.call("--report")[1])
@@ -889,7 +923,7 @@ class ConfigTest(Case):
         (state / "log").write_text("")
         (state / "notes.txt").symlink_to(Path(self.tmp.name) / "kept.txt")
         self.assertEqual(self.call("--check", fresh=False)[0], 0, "a file that the helper never opens does not count")
-        for name in ("last.tmux.demo", "lock", "ask.claude.sample-project", "declined.0"):
+        for name in ("last.tmux.demo", "lock", "ask.agent.sample-project", "declined.0"):
             with self.subTest(name=name):
                 (state / name).symlink_to(Path(self.tmp.name) / "kept.txt")
                 code, out = self.call("--check", fresh=False)
@@ -969,10 +1003,10 @@ class ConfigTest(Case):
                 self.assertEqual(self.call("board-launcher://ide/x")[1]["argv"][-1], want)
 
     def test_confirm_is_a_flag_of_one_entry(self):
-        self.write(dict(CONFIG, tmux={"demo": {"confirm": True}, "plain": {}}, claude={"p": {"cwd": "/srv", "confirm": False}}))
+        self.write(dict(CONFIG, tmux={"demo": {"confirm": True}, "plain": {}}, agent={"p": {"agent": "claude", "cwd": "/srv", "confirm": False}}))
         self.assertEqual(self.call("board-launcher://tmux/demo")[1]["confirm"], True)
         self.assertEqual(self.call("board-launcher://tmux/plain")[1]["confirm"], False)
-        self.assertEqual(self.call("board-launcher://claude/p")[1]["confirm"], False)
+        self.assertEqual(self.call("board-launcher://agent/p")[1]["confirm"], False)
         self.assertEqual(self.call("--run", "tmux", "demo")[0], 0, "the tab does not ask again")
 
     def asks(self, action, name):
@@ -983,13 +1017,13 @@ class ConfigTest(Case):
     def test_an_entry_that_starts_a_command_asks_first_by_default(self):
         for action, name, want in (("term", "home", False), ("term", "build", True), ("tmux", "demo", False),
                                    ("tmux", "plain", False), ("ssh", "lab-vm-01", True),
-                                   ("claude", "sample-project", True), ("ide", "sample-project", True)):
+                                   ("agent", "sample-project", True), ("ide", "sample-project", True)):
             with self.subTest(entry="%s/%s" % (action, name)):
                 self.assertIs(self.asks(action, name), want)
 
     def test_an_explicit_confirm_wins_over_the_default_of_each_kind(self):
         entries = (("term", {}), ("term", {"argv": ["make"]}), ("tmux", {}), ("ssh", {"destination": "user@lab-vm-01"}),
-                   ("claude", {"cwd": "/srv/sample"}), ("ide", {"path": "/srv/sample"}))
+                   ("agent", {"agent": "claude", "cwd": "/srv/sample"}), ("ide", {"path": "/srv/sample"}))
         for action, entry in entries:
             for value in (True, False):
                 with self.subTest(action=action, entry=entry, value=value):
@@ -998,7 +1032,7 @@ class ConfigTest(Case):
 
     def test_confirm_is_true_or_false_and_no_other_value(self):
         for value in ("yes", "true", "false", "", 1, 0, None, [], {}):
-            for action, entry in (("tmux", {}), ("claude", {"cwd": "/srv/sample"})):
+            for action, entry in (("tmux", {}), ("agent", {"agent": "claude", "cwd": "/srv/sample"})):
                 with self.subTest(action=action, value=value):
                     text = self.refused_config(dict(CONFIG, **{action: {"x": dict(entry, confirm=value)}}))
                     self.assertIn("%s.x.confirm must be true or false" % action, text)
@@ -1028,7 +1062,19 @@ class ConfigTest(Case):
             {"ssh": {"x": {"destination": "host name"}}},
             {"ssh": {"x": {"destination": "host", "port": "22"}}},
             {"ssh": {"x": {}}},
-            {"claude": {"x": {"cwd": "/srv", "args": "--continue"}}},
+            {"agent": {"x": {"agent": "claude", "cwd": "/srv", "args": "--continue"}}},
+            {"agent": {"x": {"agent": "claude", "cwd": "/srv", "args": 0}}},
+            {"agent": {"x": {"agent": "claude", "cwd": "/srv", "args": False}}},
+            {"agent": {"x": {"agent": "claude", "cwd": "/srv", "args": None}}},
+            {"agent": {"x": {"agent": "claude", "cwd": "/srv", "args": ""}}},
+            {"agent": {"x": {"agent": "claude"}}},
+            {"agent": {"x": {"cwd": "/srv"}}},
+            {"agent": {"x": {"agent": "claude", "cwd": "/srv", "extra": 1}}},
+            {"agent": {"x": {"agent": "missing", "cwd": "/srv"}}},
+            {"agents": {"claude": "claude"}},
+            {"agents": {"Claude": ["claude"]}},
+            {"agents": ["claude"]},
+            {"agent": {"x": {"agent": "claude", "cwd": "/srv"}}, "agents": {"copilot": ["copilot"]}},
             {"ide": {"x": {"path": ""}}},
             {"ide_command": "pycharm"},
             {"terminal": "xterm"},
@@ -1800,7 +1846,7 @@ class ConfirmTest(Case):
     def test_one_table_holds_the_default_of_confirm_for_each_kind_of_entry(self):
         helper = module()
         self.assertEqual(helper.CONFIRM_DEFAULT, {"term": False, "term-argv": True, "tmux": False,
-                                                  "ssh": True, "claude": True, "ide": True})
+                                                  "ssh": True, "agent": True, "ide": True})
         # Each kind that starts a command asks first, and no other kind does.
         self.assertEqual({k for k, v in helper.CONFIRM_DEFAULT.items() if v}, set(helper.STARTS_COMMAND))
         self.write(dict(CONFIG, term={"home": {}, "build": {"argv": ["make"]}, "quiet": {"argv": ["make"], "confirm": False}}))
@@ -1808,7 +1854,7 @@ class ConfirmTest(Case):
                 mock.patch.dict(helper.CONFIRM_DEFAULT, {"term": True, "ssh": False}):
             cfg = helper.load_config()
         asks = {"%s/%s" % (a, n) for a in helper.ACTIONS for n in cfg[a] if cfg[a][n]["confirm"]}
-        self.assertEqual(asks, {"term/home", "term/build", "claude/sample-project", "ide/sample-project"})
+        self.assertEqual(asks, {"term/home", "term/build", "agent/sample-project", "ide/sample-project"})
 
     def test_a_default_question_that_cannot_show_opens_nothing(self):
         helper = module()
@@ -1820,13 +1866,13 @@ class ConfirmTest(Case):
                 mock.patch.object(helper, "has_window", lambda: True):
             for reply, want in (("cancel", helper.Refused), ("timeout", helper.Refused), (None, helper.Failed)):
                 with self.subTest(reply=reply), mock.patch.object(helper, "dialog", lambda message, ask: reply):
-                    self.assertRaises(want, helper.from_url, ["board-launcher://claude/sample-project"])
+                    self.assertRaises(want, helper.from_url, ["board-launcher://agent/sample-project"])
                     os.utime(self.tmp.name + "/s/board-launcher/last", (0, 0))
-                    os.utime(self.tmp.name + "/s/board-launcher/last.claude.sample-project", (0, 0))
-                    os.utime(self.tmp.name + "/s/board-launcher/ask.claude.sample-project", (0, 0))
+                    os.utime(self.tmp.name + "/s/board-launcher/last.agent.sample-project", (0, 0))
+                    os.utime(self.tmp.name + "/s/board-launcher/ask.agent.sample-project", (0, 0))
             self.assertEqual(started, [])
             with mock.patch.object(helper, "dialog", lambda message, ask: "ok"):
-                helper.from_url(["board-launcher://claude/sample-project"])
+                helper.from_url(["board-launcher://agent/sample-project"])
             self.assertEqual(len(started), 1)
             os.utime(self.tmp.name + "/s/board-launcher/last", (0, 0))
             asked = []
@@ -1845,16 +1891,16 @@ class ConfirmTest(Case):
                 mock.patch.object(helper, "dialog", lambda message, ask: asked.append(message) or "ok"):
             (state / "asking").symlink_to(Path(self.tmp.name) / "kept.txt")
             with self.assertRaises(helper.Failed) as caught:
-                helper.confirmed("claude", "sample-project")
+                helper.confirmed("agent", "sample-project")
             self.assertEqual(str(caught.exception), "the state file %s is a link or not a regular file. Remove it" % (state / "asking"))
             (state / "asking").unlink()
             with open(str(state / "asking"), "w") as held:
                 fcntl.flock(held, fcntl.LOCK_EX)
                 with self.assertRaises(helper.Refused) as caught:
-                    helper.confirmed("claude", "sample-project")
+                    helper.confirmed("agent", "sample-project")
                 self.assertEqual(str(caught.exception), "a question is open")
             self.assertEqual(asked, [])
-            self.assertEqual(helper.confirmed("claude", "sample-project"), "ok")
+            self.assertEqual(helper.confirmed("agent", "sample-project"), "ok")
 
 
 class QuestionLimitTest(Case):
@@ -1865,8 +1911,8 @@ class QuestionLimitTest(Case):
         self.helper = module()
         self.marks = Path(self.tmp.name) / "s" / "board-launcher"
         self.started, self.asked, self.notes, self.reply = [], [], [], False
-        names = {"n%d" % i: {"cwd": "/srv/sample"} for i in range(6)}
-        self.write(dict(CONFIG, claude=dict(names, **CONFIG["claude"])))
+        names = {"n%d" % i: {"agent": "claude", "cwd": "/srv/sample"} for i in range(6)}
+        self.write(dict(CONFIG, agent=dict(names, **CONFIG["agent"])))
 
         def dialog(message, ask):
             (self.asked if ask else self.notes).append(message)
@@ -1901,14 +1947,14 @@ class QuestionLimitTest(Case):
     def test_the_log_names_why_a_question_did_not_open_the_entry(self):
         wait = self.helper.ASK_SECONDS
         for reply, text, line in (
-                ("cancel", "not confirmed", "refused (not confirmed: cancelled) claude/sample-project"),
-                ("timeout", "not confirmed", "refused (not confirmed: no answer in %d s) claude/sample-project" % wait),
-                ("ok", "started", "ok claude/sample-project"),
+                ("cancel", "not confirmed", "refused (not confirmed: cancelled) agent/sample-project"),
+                ("timeout", "not confirmed", "refused (not confirmed: no answer in %d s) agent/sample-project" % wait),
+                ("ok", "started", "ok agent/sample-project"),
                 (None, "could not ask for confirmation", "error could not ask for confirmation")):
             with self.subTest(reply=reply):
-                self.assertEqual(self.open("claude/sample-project", answer=reply), text)
+                self.assertEqual(self.open("agent/sample-project", answer=reply), text)
                 self.assertEqual(self.last_line(), line)
-                self.old("ask.claude.sample-project")
+                self.old("ask.agent.sample-project")
 
     def test_the_end_of_the_wait_is_30_seconds_in_the_window_and_in_the_log(self):
         self.assertEqual(self.helper.ASK_SECONDS, 30)
@@ -1916,25 +1962,25 @@ class QuestionLimitTest(Case):
         self.assertIn("Popup($env:BOARD_LAUNCHER_NOTE, %d," % self.helper.ASK_SECONDS, self.helper.ASK_POWERSHELL)
 
     def test_the_question_says_that_the_sender_of_the_link_is_not_known(self):
-        self.open("claude/sample-project")
+        self.open("agent/sample-project")
         self.assertEqual(len(self.asked), 1)
-        self.assertIn("A link asks to open claude/sample-project on this computer.", self.asked[0])
+        self.assertIn("A link asks to open agent/sample-project on this computer.", self.asked[0])
         self.assertIn("The sender of the link is not known.", self.asked[0])
         self.assertTrue(self.asked[0].rstrip().endswith("Open it?"), self.asked[0])
 
     def test_the_log_line_of_a_declined_question_holds_the_entry_and_no_sender(self):
-        self.open("claude/sample-project")
-        self.assertRegex((self.marks / "log").read_text(), r"\A\S+ refused \(not confirmed: cancelled\) claude/sample-project\n\Z")
+        self.open("agent/sample-project")
+        self.assertRegex((self.marks / "log").read_text(), r"\A\S+ refused \(not confirmed: cancelled\) agent/sample-project\n\Z")
 
     def test_a_cancelled_question_stops_the_next_question_for_that_name_for_30_seconds(self):
         self.assertEqual(self.helper.ASK_INTERVAL, 30)
-        self.assertEqual(self.open("claude/sample-project"), "not confirmed")
-        self.assertEqual(self.open("claude/sample-project"), "asked too soon")
+        self.assertEqual(self.open("agent/sample-project"), "not confirmed")
+        self.assertEqual(self.open("agent/sample-project"), "asked too soon")
         self.assertEqual(len(self.asked), 1, "no second question")
         self.assertEqual(self.open("ide/sample-project"), "not confirmed", "a different name still asks")
         self.assertEqual(len(self.asked), 2)
-        self.old("ask.claude.sample-project")
-        self.assertEqual(self.open("claude/sample-project", answer=True), "started")
+        self.old("ask.agent.sample-project")
+        self.assertEqual(self.open("agent/sample-project", answer=True), "started")
         self.assertEqual((len(self.asked), len(self.started)), (3, 1))
 
     def test_a_request_while_a_question_is_open_has_its_own_state_and_takes_no_launch_slot(self):
@@ -1945,108 +1991,108 @@ class QuestionLimitTest(Case):
             self.reply = True
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                code = self.helper.main(["board-launcher://claude/sample-project"])
+                code = self.helper.main(["board-launcher://agent/sample-project"])
         self.assertEqual((code, json.loads(out.getvalue())), (2, {"state": "refused", "text": "a question is open"}))
         self.assertEqual((self.asked, self.started), ([], []))
-        self.assertTrue((self.marks / "log").read_text().endswith(" refused (a question is open) claude/sample-project\n"))
+        self.assertTrue((self.marks / "log").read_text().endswith(" refused (a question is open) agent/sample-project\n"))
         self.assertEqual(len(self.notes), 1)
-        self.assertIn("claude/sample-project was not opened: a question of the launcher is open. "
+        self.assertIn("agent/sample-project was not opened: a question of the launcher is open. "
                       "Answer it, then click again.", self.notes[0])
         self.assertEqual([p.name for p in self.marks.iterdir() if p.name.startswith("last")], [], "no launch slot")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(self.helper.main(["board-launcher://tmux/demo"]), 0, "a different name opens at once")
         self.old("last")
-        self.assertEqual(self.open("claude/sample-project", answer=True), "started", "the name of the refused request has a free slot")
+        self.assertEqual(self.open("agent/sample-project", answer=True), "started", "the name of the refused request has a free slot")
         self.assertEqual(len(self.started), 2)
 
     def test_a_question_that_comes_too_fast_is_not_asked(self):
         self.reply = True
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(self.helper.main(["board-launcher://claude/sample-project"]), 0)
-            self.assertEqual(self.helper.main(["board-launcher://claude/sample-project"]), 2)
+            self.assertEqual(self.helper.main(["board-launcher://agent/sample-project"]), 0)
+            self.assertEqual(self.helper.main(["board-launcher://agent/sample-project"]), 2)
         self.assertIn('"text": "too fast"', out.getvalue())
         self.assertEqual((len(self.asked), len(self.started)), (1, 1))
 
     def test_an_ok_answer_takes_no_question_slot(self):
         for count in (1, 2, 3, 4, 5):
-            self.assertEqual(self.open("claude/sample-project", answer=True), "started")
+            self.assertEqual(self.open("agent/sample-project", answer=True), "started")
             self.assertEqual((len(self.asked), len(self.started)), (count, count))
         self.assertEqual([p.name for p in self.marks.iterdir() if p.name.startswith(("ask.", "declined."))], [])
 
     def test_a_refused_question_shows_one_message_window_inside_the_window_limit_and_goes_to_the_log(self):
-        self.open("claude/sample-project")
+        self.open("agent/sample-project")
         for _ in range(4):
-            self.assertEqual(self.open("claude/sample-project"), "asked too soon")
+            self.assertEqual(self.open("agent/sample-project"), "asked too soon")
         self.assertEqual(len(self.notes), 1, "the limit of the message windows holds")
-        self.assertIn("claude/sample-project was not opened: its last question got Cancel or no answer. Wait 30 seconds", self.notes[0])
+        self.assertIn("agent/sample-project was not opened: its last question got Cancel or no answer. Wait 30 seconds", self.notes[0])
         log = (self.marks / "log").read_text()
-        self.assertEqual(log.count(" refused (asked too soon) claude/sample-project\n"), 4)
+        self.assertEqual(log.count(" refused (asked too soon) agent/sample-project\n"), 4)
         self.assertEqual(self.started, [])
 
     def test_a_refused_question_takes_no_launch_slot(self):
-        self.open("claude/sample-project")
+        self.open("agent/sample-project")
         self.reply = False
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(self.helper.main(["board-launcher://claude/sample-project"]), 2)
+            self.assertEqual(self.helper.main(["board-launcher://agent/sample-project"]), 2)
             self.assertEqual(self.helper.main(["board-launcher://tmux/demo"]), 0, "the slot of all names is free")
         self.assertEqual(len(self.started), 1)
 
     def test_three_declined_questions_for_one_name_in_five_minutes_stop_that_name_and_no_other_name(self):
         self.assertEqual((self.helper.ASK_CEILING, self.helper.ASK_WINDOW), (3, 300))
         for _ in range(3):
-            self.assertEqual(self.open("claude/n0"), "not confirmed")
-            self.old("ask.claude.n0")
-        self.assertEqual(self.open("claude/n0"), "this key was declined too often")
-        self.assertEqual(self.open("claude/n0", answer=True), "this key was declined too often", "no question, so no OK")
+            self.assertEqual(self.open("agent/n0"), "not confirmed")
+            self.old("ask.agent.n0")
+        self.assertEqual(self.open("agent/n0"), "this key was declined too often")
+        self.assertEqual(self.open("agent/n0", answer=True), "this key was declined too often", "no question, so no OK")
         self.assertEqual((len(self.asked), self.started), (3, []))
         self.assertEqual(len(self.notes), 1)
-        self.assertIn("claude/n0 was not opened: 3 questions for this key got Cancel or no answer. "
+        self.assertIn("agent/n0 was not opened: 3 questions for this key got Cancel or no answer. "
                       "Wait 5 minutes, then click again.", self.notes[0])
-        self.assertIn(" refused (this key was declined too often) claude/n0\n", (self.marks / "log").read_text())
-        self.assertEqual(self.open("claude/n1", answer=True), "started", "a different name still asks")
+        self.assertIn(" refused (this key was declined too often) agent/n0\n", (self.marks / "log").read_text())
+        self.assertEqual(self.open("agent/n1", answer=True), "started", "a different name still asks")
         self.assertEqual(self.open("ide/sample-project"), "not confirmed", "a different name still asks")
         self.assertEqual(len(self.asked), 5)
-        self.assertEqual(sorted(p.name for p in self.marks.iterdir() if p.name.startswith("declined.claude.")),
-                         ["declined.claude.n0.0", "declined.claude.n0.1", "declined.claude.n0.2"])
-        self.old("declined.claude.n0.1")
-        self.assertEqual(self.open("claude/n0"), "not confirmed", "one slot of the name is free again")
-        self.old("ask.claude.n0")
-        self.assertEqual(self.open("claude/n0", answer=True), "this key was declined too often")
+        self.assertEqual(sorted(p.name for p in self.marks.iterdir() if p.name.startswith("declined.agent.")),
+                         ["declined.agent.n0.0", "declined.agent.n0.1", "declined.agent.n0.2"])
+        self.old("declined.agent.n0.1")
+        self.assertEqual(self.open("agent/n0"), "not confirmed", "one slot of the name is free again")
+        self.old("ask.agent.n0")
+        self.assertEqual(self.open("agent/n0", answer=True), "this key was declined too often")
 
     def test_six_declined_questions_over_all_names_in_five_minutes_stop_the_questions_for_all_names(self):
         self.assertEqual(self.helper.ASK_CEILING_ALL, 6)
         for i in range(6):
-            self.assertEqual(self.open("claude/n%d" % i), "not confirmed")
-        self.assertEqual(self.open("claude/sample-project"), "too many questions were declined")
+            self.assertEqual(self.open("agent/n%d" % i), "not confirmed")
+        self.assertEqual(self.open("agent/sample-project"), "too many questions were declined")
         self.assertEqual(self.open("ide/sample-project", answer=True), "too many questions were declined", "no question, so no OK")
         self.assertEqual((len(self.asked), self.started), (6, []))
         self.assertEqual(len(self.notes), 1)
-        self.assertIn("claude/sample-project was not opened: 6 questions for all keys together got Cancel or no answer. "
+        self.assertIn("agent/sample-project was not opened: 6 questions for all keys together got Cancel or no answer. "
                       "Wait 5 minutes, then click again.", self.notes[0])
         log = (self.marks / "log").read_text()
-        self.assertIn(" refused (too many questions were declined) claude/sample-project\n", log)
+        self.assertIn(" refused (too many questions were declined) agent/sample-project\n", log)
         self.assertNotIn("this key was declined too often", log)
         self.assertEqual(self.open("tmux/demo"), "started", "an entry that does not ask still opens")
         self.old("declined.3")
-        self.assertEqual(self.open("claude/sample-project"), "not confirmed", "one slot of the ceiling is free again")
+        self.assertEqual(self.open("agent/sample-project"), "not confirmed", "one slot of the ceiling is free again")
         self.assertEqual(self.open("ide/sample-project", answer=True), "too many questions were declined")
         self.assertEqual(sorted(p.name for p in self.marks.iterdir() if re.fullmatch(r"declined\.\d+", p.name)),
                          ["declined.%d" % i for i in range(6)])
 
     def test_a_mark_of_a_ceiling_with_a_time_in_the_future_counts_as_free(self):
         self.marks.mkdir(parents=True)
-        names = ["declined.%d" % i for i in range(6)] + ["declined.claude.n0.%d" % i for i in range(3)]
+        names = ["declined.%d" % i for i in range(6)] + ["declined.agent.n0.%d" % i for i in range(3)]
         for name in names:
             (self.marks / name).write_text("")
             os.utime(str(self.marks / name), (time.time() + 3600,) * 2)
-        self.assertEqual(self.open("claude/n0", answer=True), "started")
+        self.assertEqual(self.open("agent/n0", answer=True), "started")
 
     def test_a_mark_of_a_question_has_mode_600(self):
-        self.open("claude/n0")
+        self.open("agent/n0")
         names = sorted(p.name for p in self.marks.iterdir() if p.name.startswith(("ask.", "declined.")))
-        self.assertEqual(names, ["ask.claude.n0", "declined.0", "declined.claude.n0.0"])
+        self.assertEqual(names, ["ask.agent.n0", "declined.0", "declined.agent.n0.0"])
         for name in names:
             self.assertEqual(stat.S_IMODE((self.marks / name).stat().st_mode), 0o600, name)
 
@@ -2055,11 +2101,11 @@ class QuestionLimitTest(Case):
         kept.write_text("keep")
         os.utime(str(kept), (1000, 1000))
         self.marks.mkdir(parents=True)
-        for name in ("ask.claude.sample-project", "declined.0", "declined.5", "declined.claude.sample-project.0",
-                     "declined.claude.sample-project.2"):
+        for name in ("ask.agent.sample-project", "declined.0", "declined.5", "declined.agent.sample-project.0",
+                     "declined.agent.sample-project.2"):
             with self.subTest(name=name):
                 (self.marks / name).symlink_to(kept)
-                text = self.open("claude/sample-project", answer=True)
+                text = self.open("agent/sample-project", answer=True)
                 (self.marks / name).unlink()
                 self.assertEqual(text, "the state file %s is a link or not a regular file. Remove it" % (self.marks / name))
                 self.assertEqual((kept.read_text(), kept.stat().st_mtime), ("keep", 1000))
@@ -2094,13 +2140,13 @@ class NoWindowTest(Case):
 
     def test_check_names_each_entry_that_cannot_ask_on_a_system_without_a_window(self):
         helper = module()
-        self.write(dict(CONFIG, claude={"sample-project": {"cwd": "/srv/sample"}, "quiet": {"cwd": "/srv/sample", "confirm": False}},
+        self.write(dict(CONFIG, agent={"sample-project": {"agent": "claude", "cwd": "/srv/sample"}, "quiet": {"agent": "claude", "cwd": "/srv/sample", "confirm": False}},
                         tmux={"demo": {"confirm": True}, "plain": {}}))
         want = [
             "no confirm window: term/build asks first, and this system can show no window",
             "no confirm window: tmux/demo asks first, and this system can show no window",
             "no confirm window: ssh/lab-vm-01 asks first, and this system can show no window",
-            "no confirm window: claude/sample-project asks first, and this system can show no window",
+            "no confirm window: agent/sample-project asks first, and this system can show no window",
             "no confirm window: ide/sample-project asks first, and this system can show no window",
             'These entries cannot open here. Put "confirm": false in an entry, or use Windows with WSL or macOS.',
             "Edit these entries in %s" % self.config,
@@ -2119,12 +2165,12 @@ class NoWindowTest(Case):
     def test_check_adds_no_line_when_no_entry_asks(self):
         helper = module()
         self.write({"terminal": {"argv": ["term", "-e"]}, "term": {"home": {"cwd": "/"}},
-                    "claude": {"quiet": {"cwd": "/", "confirm": False}}, "claude_command": ["sh"]})
+                    "agent": {"quiet": {"agent": "claude", "cwd": "/", "confirm": False}}, "agents": {"claude": ["sh"]}})
         with self.on(helper, False, "linux"):
             out = self.main(helper, "--check")[1]
         self.assertEqual(out.splitlines()[2:], [
             'terminal: ["term", "-e"]',
-            "opens without a question: claude/quiet",
+            "opens without a question: agent/quiet",
             'Each of these starts a command as soon as a link asks for it. '
             'Remove "confirm": false from an entry to get a question first.',
         ])
@@ -2134,9 +2180,9 @@ class NoWindowTest(Case):
         started, asked = [], []
         with self.on(helper, False, "linux", dry="0"), mock.patch.object(helper, "start", started.append), \
                 mock.patch.object(helper, "dialog", lambda message, ask: asked.append(message)):
-            code, out = self.main(helper, "board-launcher://claude/sample-project")
+            code, out = self.main(helper, "board-launcher://agent/sample-project")
             text = ('no confirm window is possible on this system. Put "confirm": false in the entry '
-                    'claude/sample-project, or use Windows with WSL or macOS')
+                    'agent/sample-project, or use Windows with WSL or macOS')
             self.assertEqual((code, json.loads(out)), (1, {"state": "error", "text": text}))
             log = (Path(self.tmp.name) / "s" / "board-launcher" / "log").read_text()
             self.assertEqual(log.count("\n"), 1)
@@ -2150,14 +2196,14 @@ class NoWindowTest(Case):
     def test_a_dry_run_reports_the_same_error_when_the_system_has_no_window(self):
         helper = module()
         text = ('no confirm window is possible on this system. Put "confirm": false in the entry '
-                'claude/sample-project, or use Windows with WSL or macOS')
+                'agent/sample-project, or use Windows with WSL or macOS')
         with self.on(helper, False, "linux"):
-            code, out = self.main(helper, "board-launcher://claude/sample-project")
+            code, out = self.main(helper, "board-launcher://agent/sample-project")
             self.assertEqual((code, json.loads(out)), (1, {"state": "error", "text": text}))
             code, out = self.main(helper, "board-launcher://tmux/demo")
             self.assertEqual((code, json.loads(out)["text"]), (0, "started"), "an entry that does not ask has a dry run")
         with self.on(helper, False, "linux", dry="0"), mock.patch.object(helper, "start", lambda argv: None):
-            self.assertEqual(json.loads(self.main(helper, "board-launcher://claude/sample-project")[1])["text"], text)
+            self.assertEqual(json.loads(self.main(helper, "board-launcher://agent/sample-project")[1])["text"], text)
             self.assertEqual(sorted(p.name for p in (Path(self.tmp.name) / "s" / "board-launcher").iterdir()), ["log"],
                              "the refused launch takes no slot")
 
@@ -2167,8 +2213,8 @@ class NoWindowTest(Case):
         state.mkdir(parents=True)
         kept = Path(self.tmp.name) / "kept.txt"
         cases = [("tmux/demo", name) for name in ("lock", "last.tmux.demo", "last")]
-        cases += [("claude/sample-project", name) for name in (
-            "ask.claude.sample-project", "declined.0", "declined.claude.sample-project.0", "asking", "lock")]
+        cases += [("agent/sample-project", name) for name in (
+            "ask.agent.sample-project", "declined.0", "declined.agent.sample-project.0", "asking", "lock")]
         for entry, name in cases:
             with self.subTest(entry=entry, name=name), self.on(helper, True, "linux"), \
                     mock.patch.object(helper, "launch_command", lambda cfg, action, target: ["x"]):
@@ -2190,10 +2236,10 @@ class NoWindowTest(Case):
                     mock.patch.object(helper, "start", lambda argv: None), \
                     mock.patch.object(helper, "launch_command", lambda cfg, action, target: ["x"]), \
                     mock.patch.object(helper, "dialog", lambda message, ask: None):
-                self.assertEqual(json.loads(self.main(helper, "board-launcher://claude/sample-project")[1])["text"],
+                self.assertEqual(json.loads(self.main(helper, "board-launcher://agent/sample-project")[1])["text"],
                                  "could not ask for confirmation")
                 os.utime(self.tmp.name + "/s/board-launcher/last", (0, 0))
-                os.utime(self.tmp.name + "/s/board-launcher/last.claude.sample-project", (0, 0))
+                os.utime(self.tmp.name + "/s/board-launcher/last.agent.sample-project", (0, 0))
 
 
 class ScriptTest(unittest.TestCase):
@@ -2438,7 +2484,7 @@ class ScriptTest(unittest.TestCase):
                 self.assertIn(' "$state"/last.*', self.script(name))
                 self.assertIn(' "$state"/ask.* "$state"/declined.*', self.script(name))
         # The pattern declined.* covers the marks of each name and the marks of all names.
-        own, ceiling, total = module().ask_marks("claude", "sample-project")
+        own, ceiling, total = module().ask_marks("agent", "sample-project")
         for mark in [own] + ceiling + total:
             self.assertRegex(mark.name, r"^(ask|declined)\.[a-z0-9.-]+$")
         self.assertEqual((len(ceiling), len(total)), (3, 6))

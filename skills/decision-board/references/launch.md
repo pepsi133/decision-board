@@ -1,7 +1,7 @@
 # Launch keys
 
 A launch key is a link on a card that opens something on the operator's computer at once: a terminal
-tab in a folder, a tmux session, an ssh tab, a Claude Code session, a project in an IDE. A small
+tab in a folder, a tmux session, an ssh tab, an agent session (for example Claude Code), a project in an IDE. A small
 helper program on that computer does the work. It is optional. A board without launch keys works
 unchanged.
 
@@ -31,7 +31,7 @@ Add a key when the card asks the operator to look at or do something in that pla
 
 | Field | Rule |
 |---|---|
-| `action` | One of `term`, `tmux`, `ssh`, `claude`, `ide` |
+| `action` | One of `term`, `tmux`, `ssh`, `agent`, `ide` |
 | `name` | The operator's name for the target: 1 to 64 of `a-z`, `0-9` and `-`. The first character is a letter or a digit |
 | `label` | Optional text for the link: one line of at most 60 characters, no hidden, blank or direction characters, single spaces only. It must not read like the `action/name` of another key. The card always shows `action/name` after it |
 

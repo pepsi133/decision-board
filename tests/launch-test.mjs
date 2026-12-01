@@ -52,7 +52,7 @@ ok("sync: a label of 60 characters outside the basic plane passes, and one of 61
 });
 ok("sync: a label that reads like another key is refused", () => {
   const mim = "label: reads like the action/name of another key";
-  assert.deepEqual(bad([{ action: "claude", name: "p", label: "term/home" }, { action: "claude", name: "p", label: "claude/p" }, { action: "claude", name: "p", label: "Run ssh / prod" },
+  assert.deepEqual(bad([{ action: "agent", name: "p", label: "term/home" }, { action: "agent", name: "p", label: "agent/p" }, { action: "agent", name: "p", label: "Run ssh / prod" },
     { action: "tmux", name: "demo", label: "Open the session" }]), [`launch-card: launch[0].${mim}`, `launch-card: launch[2].${mim}`]);
 });
 removeTmp(tmp);

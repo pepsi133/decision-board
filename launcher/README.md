@@ -1,7 +1,7 @@
 # Board Launcher
 
 A launch key is a link on a board that opens something on your computer at once: a terminal tab in a
-folder, a tmux session, an ssh tab, a Claude Code session in a project folder, a project in an IDE.
+folder, a tmux session, an ssh tab, an agent session (for example Claude Code) in a project folder, a project in an IDE.
 
 The key is a plain link with a URL scheme, `board-launcher://<action>/<name>`. A small helper program
 on your computer receives the URL. It looks up the action and the name in a configuration file that
@@ -38,7 +38,7 @@ writes this link:
 - Do not remove `target="_blank"` from a key on a page that sits in a sandboxed frame. With it, the
   launch starts from the main frame of a new tab, where the sandbox gate of the frame does not
   apply. A link without it depends on the sandbox flags of the frame.
-- The action is one of `term`, `tmux`, `ssh`, `claude`, `ide`. The name is yours and matches `[a-z0-9][a-z0-9-]{0,63}`:
+- The action is one of `term`, `tmux`, `ssh`, `agent`, `ide`. The name is yours and matches `[a-z0-9][a-z0-9-]{0,63}`:
   lower-case letters, digits and `-`, with a letter or a digit first.
 - The URL has no other part, except that the helper accepts one `/` at the end. A query, a
   fragment, an encoded character or a third path part makes the helper refuse it.
@@ -90,8 +90,11 @@ saves beside the helper.
   "ssh": {
     "lab-vm-01": { "destination": "user@lab-vm-01" }
   },
-  "claude": {
-    "sample-project": { "cwd": "~", "args": ["--continue"], "confirm": true }
+  "agents": {
+    "claude": ["claude"]
+  },
+  "agent": {
+    "sample-project": { "agent": "claude", "cwd": "~", "args": ["--continue"], "confirm": true }
   },
   "ide": {
     "sample-project": { "path": "~" }
@@ -103,7 +106,7 @@ saves beside the helper.
 This is the content of `helper/config.example.json`. Each folder in the example is your home
 folder, `~`, because that folder exists on every computer. Replace it with the folders of your
 projects. A folder is an absolute path, or it starts with `~`.
-The `claude` entry of the example has `"confirm": true`. That value is the default for a `claude`
+The `agent` entry of the example has `"confirm": true`. That value is the default for an `agent`
 entry, and the example writes it so that you see the key.
 
 | Key | Meaning |
@@ -111,11 +114,11 @@ entry, and the example writes it so that you see the key.
 | `term.<name>` | Opens a tab in the folder `cwd` (default `~`). With `argv`, the tab runs those words; without it, the tab is your login shell. |
 | `tmux.<name>` | Attaches to the session, or creates it. `session` defaults to the name and matches `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. A dot is not allowed, because tmux reads it as a separator. `cwd` is the folder of a new session. |
 | `ssh.<name>` | Runs `ssh -- <destination>` in a new tab. `port` is optional, for example `"port": 22`, and adds `-p <port>` before the `--`. |
-| `claude.<name>` | Runs `claude` with `args` in the folder `cwd`, in a new tab. |
+| `agent.<name>` | Runs the words of the agent `agent`, then `args`, in the folder `cwd`, in a new tab. `agent` is a key of `agents`. |
 | `ide.<name>` | Runs `ide_command` with `path` as the last word. No terminal tab. The IDE starts detached, in a session of its own (`start_new_session`), not under a terminal and not under the helper or the macOS handler application: ending either does not end the IDE. `path` is absolute: `/…`, `~/…`, `C:\…` or `\\wsl.localhost\…`. |
 | `confirm` in an entry | `true` makes the helper ask you in a window before it opens that entry. `false` opens the entry with one click. The default is in the next table. An explicit value always wins. |
 | `ide_command` | The words that start your IDE. Necessary for `ide`. |
-| `claude_command` | The words that start Claude Code. Default `["claude"]`. |
+| `agents` | An object. Each key is an agent name, and each value is the list of words that start that agent: the program and its fixed options, for example `"copilot": ["copilot"]` or `"claude-opus": ["claude", "--model", "opus"]`. Default `{"claude": ["claude"]}`. A key of `agents` replaces the default, so list `claude` again if you use it. The helper does not read the aliases of your shell, so write the words of an alias here. |
 | `terminal` | `"windows-terminal"` (default in WSL), `"iterm"` (default on macOS), or `{"argv": [...]}` for a different terminal: the helper adds its own command after these words. |
 | `wsl_distro` | The WSL distribution for the tab. Default: the one that the helper runs in. |
 | `wt_path` | The full path of `wt.exe`, if it is not on `PATH`. |
@@ -128,7 +131,7 @@ The default of `confirm` is on for each entry that starts a command:
 | `term` with `argv` | `true`: the helper asks first |
 | `tmux` | `false`: one click opens it |
 | `ssh` | `true`: the helper asks first |
-| `claude` | `true`: the helper asks first |
+| `agent` | `true`: the helper asks first |
 | `ide` | `true`: the helper asks first |
 
 A `tmux` entry has a session name and a folder. It has no key for a command, so it only attaches
@@ -156,7 +159,7 @@ term/home  runs: your login shell  folder: /home/user  confirm: no
 term/sample-project  runs: ["ls", "-l"]  folder: /home/user  confirm: yes
 tmux/demo  runs: ["tmux", "new-session", "-A", "-s", "demo"]  folder: /home/user  confirm: no
 ssh/lab-vm-01  runs: ["ssh", "--", "user@lab-vm-01"]  folder: -  confirm: yes
-claude/sample-project  runs: ["claude", "--continue"]  folder: /home/user  confirm: yes
+agent/sample-project  runs: ["claude", "--continue"]  folder: /home/user  confirm: yes
 ide/sample-project  runs: ["pycharm", "/home/user"]  folder: -  confirm: yes
 terminal: windows-terminal
 ```
@@ -166,12 +169,12 @@ no character in a word can hide. `confirm:` shows the value that applies to the 
 entry itself or from the default.
 
 A line `opens without a question` names each entry that starts a command, a connection or an IDE
-and has `"confirm": false`. With `"confirm": false` in the `claude` entry of the example, the
+and has `"confirm": false`. With `"confirm": false` in the `agent` entry of the example, the
 output has these lines:
 
 ```text
-claude/sample-project  runs: ["claude", "--continue"]  folder: /home/user  confirm: no
-opens without a question: claude/sample-project
+agent/sample-project  runs: ["claude", "--continue"]  folder: /home/user  confirm: no
+opens without a question: agent/sample-project
 Each of these starts a command as soon as a link asks for it. Remove "confirm": false from an entry to get a question first.
 ```
 
@@ -187,7 +190,7 @@ On a system that is not Windows with WSL and not macOS, it also prints one line 
 asks first, because no confirm window can show there:
 
 ```text
-no confirm window: claude/sample-project asks first, and this system can show no window
+no confirm window: agent/sample-project asks first, and this system can show no window
 These entries cannot open here. Put "confirm": false in an entry, or use Windows with WSL or macOS.
 ```
 
@@ -238,6 +241,21 @@ It refuses a state folder that is a symbolic link or that belongs to a different
 opens nothing then. A state folder of yours with a wider mode stays in use: the helper sets mode
 `700` on it at the next launch and writes one log line about the change. Both install scripts set
 mode `700` on the state folder too.
+
+### Move from claude to agent
+
+The actions `claude` and the key `claude_command` do not exist any more. The helper refuses a
+configuration that has one of them, and no link opens until you edit the file. To move:
+
+1. Move each `claude.<name>` entry to `agent.<name>`, and add `"agent": "claude"` to it.
+2. If you set `claude_command`, move its words to `agents.claude`: `"agents": {"claude": [...]}`.
+   Delete `claude_command`.
+3. A card on a board that has a key `claude/<name>` needs the key `agent/<name>`.
+4. Publish the board page again, because the page has the list of actions.
+
+The program of an agent is in your configuration and not in the link, so a page cannot choose it.
+One terminal opens every tab, so there is no terminal for each agent. On macOS, a terminal other than
+iTerm that you start through `{"argv": [...]}` is not tested.
 
 ## Install on Windows 11 with WSL
 
@@ -360,7 +378,7 @@ So list a name only if it is safe that a stranger opens it at a bad moment. `--c
 each name runs and which names open without a question.
 
 The helper asks you in a window before it opens an entry that starts a command: a `term` entry
-with `argv`, and each `ssh`, `claude` and `ide` entry. The window shows `action/name`. The helper
+with `argv`, and each `ssh`, `agent` and `ide` entry. The window shows `action/name`. The helper
 opens nothing unless you click OK within 30 seconds. If the window cannot show, the helper opens
 nothing and writes the error to the log.
 
@@ -459,7 +477,7 @@ configuration. `--check`, `--report` and `--test-link` start nothing.
   opens nothing.
 - A launch opens a tab that takes the focus. Text that you type at that moment can go to that tab.
   The helper cannot prevent this. Keep `confirm` on for an entry that takes input.
-- An `ssh`, `claude` or `ide` entry starts a program of your own configuration. The helper checks
+- An `ssh`, `agent` or `ide` entry starts a program of your own configuration. The helper checks
   the form of each value. It cannot check what that program does.
 - Each user account on a computer needs its own install and its own configuration.
 - The exception for a folder that your own group can write trusts the local account list: the
@@ -570,7 +588,7 @@ Each row needs an entry in your configuration. The helper has code for each row 
 | Terminal tab in a folder, with an optional command | `board-launcher://term/<name>` |
 | tmux session in a terminal tab, attach or create | `board-launcher://tmux/<name>` |
 | ssh in a terminal tab | `board-launcher://ssh/<name>` |
-| Claude Code in a folder, with your arguments (`--continue`, `--resume <id>`) | `board-launcher://claude/<name>` |
+| An agent in a folder, with your arguments (for example Claude Code with `--continue` or `--resume <id>`) | `board-launcher://agent/<name>` |
 | Project in an IDE, by path | `board-launcher://ide/<name>` |
 
 ## Limits

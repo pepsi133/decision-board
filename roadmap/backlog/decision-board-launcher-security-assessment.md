@@ -64,8 +64,8 @@ Each point is in `launcher/helper/board_launcher.py`, and `launcher/tests/helper
   application, the ad hoc signature on macOS, and a second handler for the same scheme.
 - The install and uninstall scripts: each path that they write, quoting of paths with special
   characters, and a second run over an existing installation.
-- Entries whose command takes arguments: `term` with `argv`, `claude` with `args`, `ide_command`,
-  `claude_command` and a `terminal` given as words. Check that no value can be read as an option
+- Entries whose command takes arguments: `term` with `argv`, `agent` with `args`, `ide_command`,
+  `agents` and a `terminal` given as words. Check that no value can be read as an option
   where a path or a host is expected.
 - The `ssh` action: the destination pattern and the port against option injection.
 - Environment that the launched command inherits, and the login shell that starts it.

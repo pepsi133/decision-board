@@ -22,8 +22,14 @@
       "destination": "user@lab-vm-01"
     }
   },
-  "claude": {
+  "agents": {
+    "claude": [
+      "claude"
+    ]
+  },
+  "agent": {
     "sample-project": {
+      "agent": "claude",
       "cwd": "~",
       "args": [
         "--continue"

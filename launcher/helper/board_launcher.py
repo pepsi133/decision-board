@@ -32,7 +32,7 @@ import sys
 import time
 from pathlib import Path
 
-TAB_ACTIONS = ("term", "tmux", "ssh", "claude")
+TAB_ACTIONS = ("term", "tmux", "ssh", "agent")
 ACTIONS = TAB_ACTIONS + ("ide",)
 # A name starts with a letter or a digit, so that no program reads it as an option.
 NAME = r"[a-z0-9][a-z0-9-]{0,63}"
@@ -67,12 +67,15 @@ ASK_CEILING_ALL = 6
 ASK_WINDOW = 300.0
 # The kinds that start a command, a connection or a project. "term-argv" is a term entry that runs a command.
 # --check names each such entry that has "confirm": false.
-STARTS_COMMAND = ("term-argv", "ssh", "claude", "ide")
+STARTS_COMMAND = ("term-argv", "ssh", "agent", "ide")
 # The default of "confirm" for each kind of entry. This table is the one place to change it.
 # A kind that starts a command asks first. A plain shell ("term") and a tmux attach open with one click:
 # a tmux entry has a session name and a folder, and no key for a command.
 # An explicit true or false in an entry wins over this table.
-CONFIRM_DEFAULT = {"term": False, "term-argv": True, "tmux": False, "ssh": True, "claude": True, "ide": True}
+CONFIRM_DEFAULT = {"term": False, "term-argv": True, "tmux": False, "ssh": True, "agent": True, "ide": True}
+# The text for the two keys that "agent" replaced.
+OLD_KEY = ('%s is not a key any more: an entry of "claude" is now an entry of "agent" with "agent": "claude", '
+           'and "claude_command" is now agents.claude. See the section "Move from claude to agent" in the README')
 LOG_LIMIT = 256 * 1024
 # The maximum size of the configuration and of install.json. An entry takes about 100 bytes, so the
 # limit holds more than a thousand entries, and a file of that size parses in a moment.
@@ -406,7 +409,9 @@ def load_config():
     except (RecursionError, MemoryError):
         raise Failed("configuration: " + DEEP)
     need(isinstance(raw, dict), "the top level must be an object")
-    known = set(ACTIONS) | {"terminal", "wsl_distro", "wt_path", "ide_command", "claude_command"}
+    known = set(ACTIONS) | {"terminal", "wsl_distro", "wt_path", "ide_command", "agents"}
+    for old in ("claude", "claude_command"):
+        need(old not in raw, OLD_KEY % old)
     extra = sorted(set(raw) - known)
     need(not extra, "unknown key %s" % extra[0] if extra else "")
     cfg = {a: {} for a in ACTIONS}
@@ -429,7 +434,14 @@ def load_config():
     cfg["wt_path"] = text(raw["wt_path"], "wt_path") if "wt_path" in raw else None
     need(cfg["wt_path"] is None or os.path.basename(cfg["wt_path"]) == "wt.exe", "wt_path must be the path of wt.exe")
     cfg["ide_command"] = words(raw["ide_command"], "ide_command") if "ide_command" in raw else None
-    cfg["claude_command"] = words(raw.get("claude_command", ["claude"]), "claude_command")
+    agents = raw.get("agents", {"claude": ["claude"]})
+    need(isinstance(agents, dict), "agents must be an object")
+    cfg["agents"] = {}
+    for agent, command in agents.items():
+        need(NAME_RE.fullmatch(agent) is not None, "agents.%s: a name uses a-z, 0-9 and '-' only, and starts with a letter or a digit" % agent)
+        cfg["agents"][agent] = words(command, "agents." + agent)
+    for name, entry in cfg["agent"].items():
+        need(entry["agent"] in cfg["agents"], "agent.%s: the agent %s is not a key of agents" % (name, entry["agent"]))
     return cfg
 
 
@@ -470,11 +482,11 @@ def check_fields(action, name, entry, where):
             need(isinstance(port, int) and not isinstance(port, bool) and 0 < port < 65536, where + ".port must be a port number")
             out["port"] = port
         return out
-    if action == "claude":
-        only("cwd", "args")
-        out = {"cwd": folder(entry.get("cwd"), where + ".cwd"), "args": []}
+    if action == "agent":
+        only("agent", "cwd", "args")
+        out = {"agent": text(entry.get("agent"), where + ".agent", NAME_RE), "cwd": folder(entry.get("cwd"), where + ".cwd"), "args": []}
         if "args" in entry:
-            out["args"] = words(entry["args"], where + ".args") if entry["args"] else []
+            out["args"] = [] if entry["args"] == [] else words(entry["args"], where + ".args")
         return out
     only("path")
     return {"path": ide_path(entry.get("path"), where + ".path")}
@@ -499,8 +511,8 @@ def tab_command(cfg, action, target):
     if action == "ssh":
         port = ["-p", str(entry["port"])] if "port" in entry else []
         return ["ssh"] + port + ["--", entry["destination"]], None
-    if action == "claude":
-        return cfg["claude_command"] + entry["args"], entry["cwd"]
+    if action == "agent":
+        return cfg["agents"][entry["agent"]] + entry["args"], entry["cwd"]
     raise Refused("bad name")
 
 
@@ -516,8 +528,8 @@ def entry_program(cfg, action, entry):
     """The first word of the command that an entry starts, or None for a plain shell."""
     if action == "term":
         return entry["argv"][0] if entry["argv"] else None
-    if action == "claude":
-        return cfg["claude_command"][0]
+    if action == "agent":
+        return cfg["agents"][entry["agent"]][0]
     if action == "ide":
         return cfg["ide_command"][0] if cfg["ide_command"] else None
     return action

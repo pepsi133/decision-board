@@ -98,12 +98,12 @@ ok("a card renders its valid launch keys as board-launcher links in a new tab, w
   const c = card(), label = "<img src=x onerror=alert(1)>";
   const it = P.coerce("item", { id: "a", launch: [{ action: "tmux", name: "demo", label }, { action: "term", name: "sample-project" },
     { action: "run", name: "demo" }, { action: "ssh", name: "Host" }, { action: "ssh", name: "a/b" }, { action: "ide", name: "x", label: "  " },
-    { action: "claude", name: "p", label: "term/home" }] });
+    { action: "agent", name: "p", label: "term/home" }] });
   P.renderMeta(c, it, Date.UTC(2026, 2, 3));
   const as = find(c.launch, "a");
   assert.deepEqual(as.map((a) => [a.getAttribute("href"), a.textContent, a.getAttribute("target"), a.getAttribute("rel")]),
     [["board-launcher://tmux/demo", label, "_blank", "noopener noreferrer"], ["board-launcher://term/sample-project", "term/sample-project", "_blank", "noopener noreferrer"],
-      ["board-launcher://ide/x", "ide/x", "_blank", "noopener noreferrer"], ["board-launcher://claude/p", "claude/p", "_blank", "noopener noreferrer"]]);
+      ["board-launcher://ide/x", "ide/x", "_blank", "noopener noreferrer"], ["board-launcher://agent/p", "agent/p", "_blank", "noopener noreferrer"]]);
   assert.deepEqual(find(c.launch, "span").filter((s) => s.getAttribute("class") === "small muted key").map((s) => s.textContent), [" tmux/demo"],
     "a label is followed by the real key; a label that reads like another key is not shown");
   assert.equal(c.launch.hidden, false);
