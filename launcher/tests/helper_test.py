@@ -1407,6 +1407,44 @@ class LimitTest(Case):
         self.assertEqual((code, out.count("\n")), (0, 1))
         self.assertIn(" config=bad(%s) " % want, out)
 
+    def config_error(self, helper):
+        """The error text of the helper for the file at self.config, or "" when the file passes."""
+        with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config)}):
+            try:
+                helper.load_config()
+            except helper.Failed as why:
+                return str(why)
+        return ""
+
+    def nested(self, depth, opener, closer, inner=""):
+        return opener * depth + inner + closer * depth
+
+    def test_the_depth_limit_passes_at_the_limit_and_refuses_above_it(self):
+        helper = module()
+        limit = helper.MAX_DEPTH
+        want = "configuration: " + helper.DEEP
+        for name, opener, closer in (("lists", "[", "]"), ("objects", '{"a":', "}")):
+            with self.subTest(kind=name):
+                self.assertFalse(helper.too_deep(self.nested(limit, opener, closer, "1")))
+                self.assertTrue(helper.too_deep(self.nested(limit + 1, opener, closer, "1")))
+        # A configuration at the limit reaches the normal checks. Above the limit it ends with the DEEP text.
+        self.write('{"term": ' + self.nested(limit - 1, "[", "]") + "}")
+        self.assertNotEqual(self.config_error(helper), want)
+        self.write('{"term": ' + self.nested(limit, "[", "]") + "}")
+        self.assertEqual(self.config_error(helper), want)
+        self.write('{"term": ' + self.nested(limit, '{"a":', "}", "1") + "}")
+        self.assertEqual(self.config_error(helper), want)
+
+    def test_a_bracket_in_a_string_does_not_count_toward_the_depth(self):
+        helper = module()
+        limit = helper.MAX_DEPTH
+        self.assertFalse(helper.too_deep('["' + "[" * (limit * 4) + '"]'))
+        self.assertFalse(helper.too_deep('{"a": "' + "{" * (limit * 4) + '"}'))
+        # An escaped quote does not end the string, and an escaped backslash does not escape the quote after it.
+        self.assertFalse(helper.too_deep('["\\" ' + "[" * (limit * 4) + '"]'))
+        self.assertTrue(helper.too_deep('["\\\\"' + "[" * limit + "]" * limit + "]"))
+        self.assertFalse(helper.too_deep('{"[[[[": 1, "]]]]": [2]}' * 1 + "[" * (limit - 1)))
+
     def test_an_error_of_memory_is_an_error_of_the_configuration(self):
         helper = module()
         with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config)}), \

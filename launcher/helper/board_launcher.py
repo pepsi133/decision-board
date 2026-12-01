@@ -130,6 +130,31 @@ TAB_SHELL = '"$@"; s=$?; if [ "$s" -ne 0 ]; then echo "board-launcher: the comma
 MISSING = "the file does not exist"
 LARGE = "the file is larger than %d KB" % (FILE_LIMIT // 1024)
 DEEP = "the file is nested too deep or needs too much memory"
+# The deepest nesting of brackets that the helper reads. A real configuration needs about 4 levels.
+MAX_DEPTH = 32
+
+
+def too_deep(text):
+    """True if the brackets of the JSON text nest deeper than MAX_DEPTH. A bracket inside a string does not count."""
+    depth = 0
+    in_string = escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > MAX_DEPTH:
+                return True
+        elif char in "]}":
+            depth -= 1
+    return False
 
 
 class Refused(Exception):
@@ -372,7 +397,10 @@ def load_config():
         raise Failed("no configuration file at %s" % path)
     need(not why, why)
     try:
-        raw = json.loads(data.decode("utf-8"))
+        body = data.decode("utf-8")
+        if too_deep(body):
+            raise Failed("configuration: " + DEEP)
+        raw = json.loads(body)
     except ValueError:
         raise Failed("configuration: the file is not valid JSON")
     except (RecursionError, MemoryError):
