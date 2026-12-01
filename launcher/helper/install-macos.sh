@@ -6,8 +6,8 @@
 # creates a configuration file from the example.
 #   bash install-macos.sh [--dry-run]
 # When the script created the configuration from the example in this run, it opens the test link
-# board-launcher://term/home. An iTerm tab in your home folder is the expected result. tmux is
-# not necessary. When a configuration was there before, the script opens no link, because the
+# board-launcher://term/home. The helper asks first, as it does for every entry: click OK, and an
+# iTerm tab in your home folder opens. tmux is not necessary. When a configuration was there before, the script opens no link, because the
 # link can start a command of that configuration. It prints the command for the test.
 # The script prints one report line.
 # The report line and the lines after it name each entry with a missing folder or an absent program.
@@ -99,11 +99,13 @@ if ! link="$("$python" -I "$dest/board_launcher.py" --test-link 2>/dev/null)"; t
 elif [ -z "$link" ]; then
   echo "Installed. Your configuration has no entry, so no test link opens. Add an entry to $config, for example \"term\": {\"home\": {\"cwd\": \"~\"}}."
 elif [ "$created" = 1 ]; then
-  # Only the example configuration, which this run created, is opened without a question.
+  # Only the example configuration, which this run created, is opened by this script. The helper asks first,
+  # as it does for every entry, so the test needs the click of the operator on OK.
   echo "Installed. Opening the test link $link ..."
+  echo "A window asks if the link may open. Click OK within 30 seconds."
   open "$link" || echo "install-macos: the system did not accept the link"
-  sleep 6
-  echo "Did an iTerm tab open for $link?"
+  sleep 30
+  echo "Did you click OK, and did an iTerm tab open for $link?"
 else
   echo "Installed. Your configuration was there before this run, so the script opens no link."
   echo "Test it: open \"$link\""

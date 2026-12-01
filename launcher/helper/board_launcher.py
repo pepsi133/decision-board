@@ -65,14 +65,13 @@ ASK_INTERVAL = 30.0
 ASK_CEILING = 3
 ASK_CEILING_ALL = 6
 ASK_WINDOW = 300.0
-# The kinds that start a command, a connection or a project. "term-argv" is a term entry that runs a command.
-# --check names each such entry that has "confirm": false.
-STARTS_COMMAND = ("term-argv", "ssh", "agent", "ide")
-# The default of "confirm" for each kind of entry. This table is the one place to change it.
-# A kind that starts a command asks first. A plain shell ("term") and a tmux attach open with one click:
-# a tmux entry has a session name and a folder, and no key for a command.
-# An explicit true or false in an entry wins over this table.
-CONFIRM_DEFAULT = {"term": False, "term-argv": True, "tmux": False, "ssh": True, "agent": True, "ide": True}
+# Every entry asks first, and no key switches the question off. A tmux entry attaches to a session that already
+# runs, for example a root shell or an agent, and a plain shell opens in a focused tab, so the next text that the
+# operator types goes there. Any web page can open a board-launcher:// link, and with "Always allow" in the
+# browser only the confirm window stands between the page and the entry.
+CONFIRM_GONE = (': "confirm" is not a key any more. Every entry asks first, and "confirm": false is refused for every '
+                'kind of entry: a tmux entry attaches to a session that already runs, a plain shell opens in a focused tab, '
+                'and any web page can open a board-launcher:// link. Remove "confirm" from the entry')
 # The text for the two keys that "agent" replaced.
 OLD_KEY = ('%s is not a key any more: an entry of "claude" is now an entry of "agent" with "agent": "claude", '
            'and "claude_command" is now agents.claude. See the section "Move from claude to agent" in the README')
@@ -445,16 +444,9 @@ def load_config():
     return cfg
 
 
-def kind(action, entry):
-    """The key of an entry in CONFIRM_DEFAULT."""
-    return "term-argv" if action == "term" and entry.get("argv") else action
-
-
 def check_entry(action, name, entry, where):
-    out = check_fields(action, name, {k: v for k, v in entry.items() if k != "confirm"}, where)
-    need("confirm" not in entry or isinstance(entry["confirm"], bool), where + ".confirm must be true or false")
-    out["confirm"] = entry["confirm"] if "confirm" in entry else CONFIRM_DEFAULT[kind(action, out)]
-    return out
+    need("confirm" not in entry, where + CONFIRM_GONE)
+    return check_fields(action, name, entry, where)
 
 
 def check_fields(action, name, entry, where):
@@ -554,20 +546,13 @@ def problems(cfg):
     return found
 
 
-def no_window(cfg):
-    """The entries that cannot open because they ask first and this system can show no window."""
-    if has_window():
-        return []
-    return ["%s/%s" % (action, name) for action in ACTIONS for name in sorted(cfg[action]) if cfg[action][name]["confirm"]]
-
-
 def describe(cfg):
     """The lines of --check about the entries: what each one runs, where, and if a question comes first.
 
     The words are in the form of JSON, so that a space, a control character or a look-alike
     letter in a word cannot hide. The check starts no program.
     """
-    lines, open_ = [], []
+    lines = []
     for action in ACTIONS:
         for name in sorted(cfg[action]):
             entry, where = cfg[action][name], None
@@ -576,17 +561,12 @@ def describe(cfg):
             else:
                 run, where = tab_command(cfg, action, name)
             shown = json.dumps(run) if run else "nothing, ide_command is missing" if action == "ide" else "your login shell"
-            lines.append("%s/%s  runs: %s  folder: %s  confirm: %s" % (
-                action, name, shown, plain(where) if where else "-", "yes" if entry["confirm"] else "no"))
-            if not entry["confirm"] and kind(action, entry) in STARTS_COMMAND:
-                open_.append("opens without a question: %s/%s" % (action, name))
+            lines.append("%s/%s  runs: %s  folder: %s" % (
+                action, name, shown, plain(where) if where else "-"))
     terminal = cfg["terminal"]
     lines = lines or ["The configuration has no entry."]
     lines.append("terminal: %s" % (terminal if isinstance(terminal, str) else json.dumps(terminal["argv"]) if terminal else "-"))
-    if open_:
-        open_.append('Each of these starts a command as soon as a link asks for it. '
-                     'Remove "confirm": false from an entry to get a question first.')
-    return lines + open_
+    return lines
 
 
 def unsafe_files():
@@ -641,11 +621,9 @@ def check():
                 print("missing folder: %s needs %s" % (entry, plain(detail)))
             else:
                 print("absent program: %s needs %s, which is not on PATH" % (entry, plain(detail)))
-        silent = no_window(cfg)
-        for entry in silent:
-            print("no confirm window: %s asks first, and this system can show no window" % entry)
+        silent = not has_window()
         if silent:
-            print('These entries cannot open here. Put "confirm": false in an entry, or use Windows with WSL or macOS.')
+            print("no confirm window: this system can show none, and every entry asks first, so no entry can open here. Use Windows with WSL or macOS.")
         if found or silent:
             print("Edit these entries in %s" % config_path())
     for path, why in unsafe_files():
@@ -947,15 +925,13 @@ def log_ready():
         raise no_state(path, why)
 
 
-def state_files_ready(action, target, ask):
+def state_files_ready(action, target):
     """Raises NoState when a state file that a launch of this name opens is a link or not a regular file.
 
     A dry run calls it in place of the slots. It looks at each file and writes nothing.
     """
-    names = ["lock", "last.%s.%s" % (action, target), "last"]
-    if ask:
-        own, ceiling, total = ask_marks(action, target)
-        names = [own.name] + [mark.name for mark in ceiling + total] + ["asking"] + names
+    own, ceiling, total = ask_marks(action, target)
+    names = [own.name] + [mark.name for mark in ceiling + total] + ["asking", "lock", "last.%s.%s" % (action, target), "last"]
     for name in names:
         mark_time(state_dir() / name, 0)
 
@@ -1032,23 +1008,21 @@ def from_url(args):
         raise
     # Only a request for a listed name takes a launch slot. A request for other names cannot use one up.
     # Each listed name has its own slot, and one more slot limits all names together.
-    ask = lookup(cfg, action, target)["confirm"]
-    # An entry that cannot ask takes no slot, and a dry run reports the same error.
-    if ask and not has_window():
-        raise Failed('no confirm window is possible on this system. Put "confirm": false in the entry '
-                     '%s/%s, or use Windows with WSL or macOS' % (action, target))
+    # Every entry asks, so a system with no window opens none. Such a request takes no slot, and a dry run reports the same error.
+    if not has_window():
+        raise Failed("no confirm window is possible on this system, so no entry can open here. Use Windows with WSL or macOS")
     try:
         # A launch that the log cannot record does not start, and a dry run reports the same error.
         log_ready()
         if dry:
-            state_files_ready(action, target, ask)
+            state_files_ready(action, target)
     except NoState as why:
         why.note = "Could not open %s/%s.\n%s" % (action, target, plain(why))
         raise
     if dry:
         # A dry run starts nothing. It takes no slot, writes no mark, asks no question and is never too fast.
         # It reports each error of the configuration and of the state files that a launch finds before it asks or starts.
-        return action, target, argv, ask
+        return action, target, argv
     def slots():
         if not take_slots(("last.%s.%s" % (action, target), NAME_INTERVAL), ("last", MIN_INTERVAL)):
             why = Refused("too fast")
@@ -1057,15 +1031,11 @@ def from_url(args):
             raise why
 
     try:
-        if ask:
-            # A name whose question is stopped, and a request that finds a question open, take no
-            # launch slot, so they cannot hold the slot of all names.
-            question_free(action, target)
-            reply = confirmed(action, target, slots)
-            declined = reply != ANSWER_OK
-        else:
-            slots()
-            declined = False
+        # A name whose question is stopped, and a request that finds a question open, take no
+        # launch slot, so they cannot hold the slot of all names.
+        question_free(action, target)
+        reply = confirmed(action, target, slots)
+        declined = reply != ANSWER_OK
     except NoState as why:
         why.note = "Could not open %s/%s.\n%s" % (action, target, plain(why))
         raise
@@ -1079,7 +1049,7 @@ def from_url(args):
     except Failed as why:
         why.note = "Could not open %s/%s.\n%s" % (action, target, plain(why))
         raise
-    return action, target, argv, ask
+    return action, target, argv
 
 
 def run_in_tab(args):
@@ -1175,10 +1145,10 @@ def main(args):
         if args[:1] == ["--run"]:
             argv, cwd = run_in_tab(args[1:])
             return answer("ok", "dry run", argv=argv, cwd=cwd)
-        action, target, argv, ask = from_url(args)
+        action, target, argv = from_url(args)
         # The log names a dry run, so that it does not read as a launch.
         log("%s %s/%s" % ("dry-run" if dry else "ok", action, target))
-        return answer("ok", "started", **({"argv": argv, "confirm": ask} if dry else {}))
+        return answer("ok", "started", **({"argv": argv} if dry else {}))
     except Refused as why:
         # The input is not trusted. The log keeps the two names only when they passed the name rule,
         # and the length of every other input, never its text.

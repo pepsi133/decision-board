@@ -21,6 +21,8 @@ from unittest import mock
 HELPER = str(Path(__file__).resolve().parent.parent / "helper" / "board_launcher.py")
 EXAMPLE = Path(HELPER).with_name("config.example.json")
 
+# Every entry asks first. A test of the launch path answers the question through the mock of the dialog in
+# real(), and a dry run asks nothing.
 CONFIG = {
     "terminal": {"argv": ["term", "-e"]},
     "term": {"home": {}, "build": {"cwd": "/srv/work", "argv": ["make", "all targets"]}},
@@ -419,7 +421,10 @@ class UrlTest(Case):
 
         with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config), "XDG_STATE_HOME": self.tmp.name + "/state",
                                           "BOARD_LAUNCHER_DRY_RUN": "0"}), \
-                mock.patch.object(self.helper, "start", self.started.append):
+                mock.patch.object(self.helper, "start", self.started.append), \
+                mock.patch.object(self.helper, "is_wsl", lambda: False), \
+                mock.patch.object(self.helper, "has_window", lambda: True), \
+                mock.patch.object(self.helper, "dialog", lambda message, ask: "ok"):
             threads = [threading.Thread(target=one) for _ in range(12)]
             for thread in threads:
                 thread.start()
@@ -694,72 +699,61 @@ class ConfigTest(Case):
         self.assertEqual(code, 0, out)
         self.assertIn('tmux/demo  runs: ["tmux", "new-session", "-A", "-s", "demo"]  folder: ', out)
 
-    def test_check_prints_the_words_the_folder_and_confirm_of_each_entry(self):
-        self.write(dict(CONFIG, tmux={"demo": {"session": "Demo_1", "cwd": "/srv/work", "confirm": True}, "plain": {}},
+    def test_check_prints_the_words_and_the_folder_of_each_entry(self):
+        self.write(dict(CONFIG, tmux={"demo": {"session": "Demo_1", "cwd": "/srv/work"}, "plain": {}},
+                        term={"home": {}, "build": CONFIG["term"]["build"]},
                         agent={"sample-project": {"agent": "claude", "cwd": "/srv/sample", "args": ["--continue"]},
-                                "quiet": {"agent": "claude", "cwd": "/srv/sample", "confirm": False}}))
+                                "loud": {"agent": "claude", "cwd": "/srv/sample"}}))
         code, out = self.call("--check")
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.splitlines()[:11], [
-            'term/build  runs: ["make", "all targets"]  folder: /srv/work  confirm: yes',
-            'term/home  runs: your login shell  folder: %s  confirm: no' % self.tmp.name,
-            'tmux/demo  runs: ["tmux", "new-session", "-A", "-s", "Demo_1"]  folder: /srv/work  confirm: yes',
-            'tmux/plain  runs: ["tmux", "new-session", "-A", "-s", "plain"]  folder: -  confirm: no',
-            'ssh/lab-vm-01  runs: ["ssh", "-p", "2222", "--", "user@lab-vm-01"]  folder: -  confirm: yes',
-            'agent/quiet  runs: ["claude"]  folder: /srv/sample  confirm: no',
-            'agent/sample-project  runs: ["claude", "--continue"]  folder: /srv/sample  confirm: yes',
-            'ide/sample-project  runs: ["ide-bin", "--flag", "/srv/sample project"]  folder: -  confirm: yes',
+        self.assertEqual(out.splitlines()[:9], [
+            'term/build  runs: ["make", "all targets"]  folder: /srv/work',
+            'term/home  runs: your login shell  folder: %s' % self.tmp.name,
+            'tmux/demo  runs: ["tmux", "new-session", "-A", "-s", "Demo_1"]  folder: /srv/work',
+            'tmux/plain  runs: ["tmux", "new-session", "-A", "-s", "plain"]  folder: -',
+            'ssh/lab-vm-01  runs: ["ssh", "-p", "2222", "--", "user@lab-vm-01"]  folder: -',
+            'agent/loud  runs: ["claude"]  folder: /srv/sample',
+            'agent/sample-project  runs: ["claude", "--continue"]  folder: /srv/sample',
+            'ide/sample-project  runs: ["ide-bin", "--flag", "/srv/sample project"]  folder: -',
             'terminal: ["term", "-e"]',
-            'opens without a question: agent/quiet',
-            'Each of these starts a command as soon as a link asks for it. '
-            'Remove "confirm": false from an entry to get a question first.',
         ])
 
-    def test_check_names_only_the_entries_that_start_a_command_and_have_confirm_off(self):
-        off = {"confirm": False}
-        self.write(dict(CONFIG, term={"home": off, "build": dict(off, argv=["make"])}, tmux={"demo": off},
-                        ssh={"lab-vm-01": dict(off, destination="user@lab-vm-01")},
-                        agent={"sample-project": dict(off, agent="claude", cwd="/srv/sample")},
-                        ide={"sample-project": dict(off, path="/srv/sample")}))
-        out = self.call("--check")[1]
-        self.assertEqual([line for line in out.splitlines() if line.startswith("opens without a question")], [
-            "opens without a question: term/build",
-            "opens without a question: ssh/lab-vm-01",
-            "opens without a question: agent/sample-project",
-            "opens without a question: ide/sample-project",
-        ])
-        self.assertEqual(out.count("confirm: no"), 6)
-        self.write(CONFIG)
-        out = self.call("--check")[1]
-        self.assertNotIn("without a question", out)
-        self.assertNotIn("Each of these", out)
+    ENTRIES = (("term", {}), ("term", {"argv": ["make"]}), ("tmux", {}), ("ssh", {"destination": "user@lab-vm-01"}),
+               ("agent", {"agent": "claude", "cwd": "/srv/sample"}), ("ide", {"path": "/srv/sample"}))
 
-    def test_check_of_the_example_file_asks_first_for_each_entry_that_starts_a_command(self):
+    def test_confirm_is_refused_for_each_of_the_six_kinds(self):
+        for action, entry in self.ENTRIES:
+            for value in (False, True, None, "no"):
+                with self.subTest(action=action, entry=entry, value=value):
+                    text = self.refused_config(dict(CONFIG, **{action: {"x": dict(entry, confirm=value)}}))
+                    self.assertIn('%s.x: "confirm" is not a key any more. Every entry asks first, and "confirm": false is refused for every kind of entry' % action, text)
+                    self.assertIn("a tmux entry attaches to a session that already runs", text)
+                    self.assertIn("any web page can open a board-launcher:// link", text)
+                    self.assertIn('Remove "confirm" from the entry', text)
+
+    def test_check_of_the_example_file_has_no_confirm_key_and_names_no_question_line(self):
+        self.assertNotIn("confirm", EXAMPLE.read_text())
         self.write(EXAMPLE.read_text())
-        out = self.call("--check")[1]
-        self.assertEqual([line.split("  ")[0] + "  " + line.split("  ")[-1] for line in out.splitlines()[:6]], [
-            "term/home  confirm: no",
-            "term/sample-project  confirm: yes",
-            "tmux/demo  confirm: no",
-            "ssh/lab-vm-01  confirm: yes",
-            "agent/sample-project  confirm: yes",
-            "ide/sample-project  confirm: yes",
-        ])
-        self.assertNotIn("without a question", out)
+        code, out = self.call("--check")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([line.split("  ")[0] for line in out.splitlines()[:6]], [
+            "term/home", "term/sample-project", "tmux/demo", "ssh/lab-vm-01", "agent/sample-project", "ide/sample-project"])
+        self.assertNotIn("no question", out)
+        self.assertNotIn("confirm: ", out)
 
     def test_check_shows_a_command_that_takes_a_prompt_and_hides_no_character(self):
         self.write({"terminal": "iterm", "agents": {"claude": ["agent"]}, "agent": {"p": {
             "agent": "claude", "cwd": "/srv/a\x1b[2Kb", "args": ["--skip-checks", "-p", "run the task\x1b[2K\nnow \u202e"]}}})
         code, out = self.call("--check")
         self.assertEqual(out.splitlines()[:2], [
-            'agent/p  runs: ["agent", "--skip-checks", "-p", "run the task\\u001b[2K\\nnow \\u202e"]  folder: /srv/a?[2Kb  confirm: yes',
+            'agent/p  runs: ["agent", "--skip-checks", "-p", "run the task\\u001b[2K\\nnow \\u202e"]  folder: /srv/a?[2Kb',
             'terminal: iterm',
         ])
         self.assertNotIn("\x1b", out)
 
     def test_check_says_when_an_ide_entry_has_no_command_and_when_no_entry_exists(self):
         self.write({"ide": {"x": {"path": "/srv/x"}}})
-        self.assertIn("ide/x  runs: nothing, ide_command is missing  folder: -  confirm: yes", self.call("--check")[1])
+        self.assertIn("ide/x  runs: nothing, ide_command is missing  folder: -", self.call("--check")[1])
         self.write({"terminal": "iterm"})
         self.assertEqual(self.call("--check")[1].splitlines(), ["The configuration has no entry.", "terminal: iterm"])
 
@@ -826,7 +820,7 @@ class ConfigTest(Case):
         self.write({"terminal": {"argv": ["term", "-e"]}, "term": {"here": {"cwd": str(work)}}, "tmux": {"plain": {}}})
         code, out = self.call("--check", env=env)
         self.assertEqual((code, len(out.splitlines())), (0, 3), out)
-        self.assertNotIn("without a question", out)
+        self.assertNotIn("no question", out)
         self.assertIn(" folders=ok programs=ok last=[", self.call("--report", env=env)[1])
 
     def test_test_link_is_a_term_entry_that_the_configuration_has(self):
@@ -1002,40 +996,11 @@ class ConfigTest(Case):
                 self.write(dict(CONFIG, ide={"x": {"path": path}}))
                 self.assertEqual(self.call("board-launcher://ide/x")[1]["argv"][-1], want)
 
-    def test_confirm_is_a_flag_of_one_entry(self):
-        self.write(dict(CONFIG, tmux={"demo": {"confirm": True}, "plain": {}}, agent={"p": {"agent": "claude", "cwd": "/srv", "confirm": False}}))
-        self.assertEqual(self.call("board-launcher://tmux/demo")[1]["confirm"], True)
-        self.assertEqual(self.call("board-launcher://tmux/plain")[1]["confirm"], False)
-        self.assertEqual(self.call("board-launcher://agent/p")[1]["confirm"], False)
-        self.assertEqual(self.call("--run", "tmux", "demo")[0], 0, "the tab does not ask again")
-
-    def asks(self, action, name):
-        code, reply = self.call("board-launcher://%s/%s" % (action, name))
-        self.assertEqual(code, 0, reply)
-        return reply["confirm"]
-
-    def test_an_entry_that_starts_a_command_asks_first_by_default(self):
-        for action, name, want in (("term", "home", False), ("term", "build", True), ("tmux", "demo", False),
-                                   ("tmux", "plain", False), ("ssh", "lab-vm-01", True),
-                                   ("agent", "sample-project", True), ("ide", "sample-project", True)):
-            with self.subTest(entry="%s/%s" % (action, name)):
-                self.assertIs(self.asks(action, name), want)
-
-    def test_an_explicit_confirm_wins_over_the_default_of_each_kind(self):
-        entries = (("term", {}), ("term", {"argv": ["make"]}), ("tmux", {}), ("ssh", {"destination": "user@lab-vm-01"}),
-                   ("agent", {"agent": "claude", "cwd": "/srv/sample"}), ("ide", {"path": "/srv/sample"}))
-        for action, entry in entries:
-            for value in (True, False):
-                with self.subTest(action=action, entry=entry, value=value):
-                    self.write(dict(CONFIG, **{action: {"x": dict(entry, confirm=value)}}))
-                    self.assertIs(self.asks(action, "x"), value)
-
-    def test_confirm_is_true_or_false_and_no_other_value(self):
-        for value in ("yes", "true", "false", "", 1, 0, None, [], {}):
-            for action, entry in (("tmux", {}), ("agent", {"agent": "claude", "cwd": "/srv/sample"})):
-                with self.subTest(action=action, value=value):
-                    text = self.refused_config(dict(CONFIG, **{action: {"x": dict(entry, confirm=value)}}))
-                    self.assertIn("%s.x.confirm must be true or false" % action, text)
+    def test_a_dry_run_of_each_kind_has_the_tab_command_and_no_confirm_field(self):
+        for action, name in (("tmux", "demo"), ("tmux", "plain"), ("agent", "sample-project")):
+            code, reply = self.call("board-launcher://%s/%s" % (action, name))
+            self.assertEqual((code, "confirm" in reply), (0, False))
+        self.assertEqual(self.call("--run", "tmux", "plain")[0], 0, "the tab does not ask again")
 
     def test_a_missing_file_and_bad_json_are_errors(self):
         self.assertIn("not valid JSON", self.refused_config("{"))
@@ -1098,7 +1063,7 @@ class SafeFileTest(Case):
     """The configuration is read through one descriptor, below folders that only this user can change."""
 
     GOOD = {"terminal": {"argv": ["true"]}, "term": {"good": {"cwd": "/"}}}
-    EVIL = {"terminal": {"argv": ["true"]}, "term": {"evil": {"cwd": "/", "argv": ["planted"], "confirm": False}}}
+    EVIL = {"terminal": {"argv": ["true"]}, "term": {"evil": {"cwd": "/", "argv": ["planted"]}}}
     SWAP = """
 import os, sys
 mode, root = sys.argv[1], sys.argv[2]
@@ -1843,18 +1808,24 @@ class ConfirmTest(Case):
                         mock.patch.dict(os.environ, {"PATH": self.tmp.name + ":/usr/bin:/bin"}):
                     self.assertEqual(helper.dialog("text", True), want)
 
-    def test_one_table_holds_the_default_of_confirm_for_each_kind_of_entry(self):
+    def test_every_kind_asks_before_it_opens(self):
         helper = module()
-        self.assertEqual(helper.CONFIRM_DEFAULT, {"term": False, "term-argv": True, "tmux": False,
-                                                  "ssh": True, "agent": True, "ide": True})
-        # Each kind that starts a command asks first, and no other kind does.
-        self.assertEqual({k for k, v in helper.CONFIRM_DEFAULT.items() if v}, set(helper.STARTS_COMMAND))
-        self.write(dict(CONFIG, term={"home": {}, "build": {"argv": ["make"]}, "quiet": {"argv": ["make"], "confirm": False}}))
-        with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config)}), \
-                mock.patch.dict(helper.CONFIRM_DEFAULT, {"term": True, "ssh": False}):
-            cfg = helper.load_config()
-        asks = {"%s/%s" % (a, n) for a in helper.ACTIONS for n in cfg[a] if cfg[a][n]["confirm"]}
-        self.assertEqual(asks, {"term/home", "term/build", "agent/sample-project", "ide/sample-project"})
+        self.write(dict(CONFIG, term={"home": {}, "build": {"argv": ["make"]}}))
+        started, asked = [], []
+        with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config), "XDG_STATE_HOME": self.tmp.name + "/s",
+                                          "BOARD_LAUNCHER_DRY_RUN": "0"}), \
+                mock.patch.object(helper, "start", started.append), mock.patch.object(helper, "is_wsl", lambda: False), \
+                mock.patch.object(helper, "has_window", lambda: True), \
+                mock.patch.object(helper, "dialog", lambda message, ask: asked.append(message) or "ok"):
+            keys = ("term/home", "term/build", "tmux/demo", "tmux/plain", "ssh/lab-vm-01", "agent/sample-project", "ide/sample-project")
+            for i, key in enumerate(keys):
+                with self.subTest(entry=key):
+                    helper.from_url(["board-launcher://" + key])
+                    self.assertEqual((len(asked), len(started)), (i + 1, i + 1))
+                    self.assertIn(key, asked[-1])
+                    for mark in os.listdir(self.tmp.name + "/s/board-launcher"):
+                        if mark == "last" or mark.startswith("last."):
+                            os.utime(self.tmp.name + "/s/board-launcher/" + mark, (0, 0))
 
     def test_a_default_question_that_cannot_show_opens_nothing(self):
         helper = module()
@@ -1874,11 +1845,6 @@ class ConfirmTest(Case):
             with mock.patch.object(helper, "dialog", lambda message, ask: "ok"):
                 helper.from_url(["board-launcher://agent/sample-project"])
             self.assertEqual(len(started), 1)
-            os.utime(self.tmp.name + "/s/board-launcher/last", (0, 0))
-            asked = []
-            with mock.patch.object(helper, "dialog", lambda message, ask: asked.append(message)):
-                helper.from_url(["board-launcher://tmux/demo"])
-            self.assertEqual((asked, len(started)), ([], 2), "a tmux attach opens with one click")
 
 
     def test_a_question_file_that_is_a_link_is_an_error_and_a_second_question_is_refused(self):
@@ -2036,6 +2002,7 @@ class QuestionLimitTest(Case):
         self.reply = False
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.helper.main(["board-launcher://agent/sample-project"]), 2)
+            self.reply = True
             self.assertEqual(self.helper.main(["board-launcher://tmux/demo"]), 0, "the slot of all names is free")
         self.assertEqual(len(self.started), 1)
 
@@ -2074,7 +2041,7 @@ class QuestionLimitTest(Case):
         log = (self.marks / "log").read_text()
         self.assertIn(" refused (too many questions were declined) agent/sample-project\n", log)
         self.assertNotIn("this key was declined too often", log)
-        self.assertEqual(self.open("tmux/demo"), "started", "an entry that does not ask still opens")
+        self.assertEqual(self.open("tmux/demo", answer=True), "too many questions were declined", "every entry asks, so every entry is stopped")
         self.old("declined.3")
         self.assertEqual(self.open("agent/sample-project"), "not confirmed", "one slot of the ceiling is free again")
         self.assertEqual(self.open("ide/sample-project", answer=True), "too many questions were declined")
@@ -2138,17 +2105,12 @@ class NoWindowTest(Case):
             with self.subTest(system=name), self.on(helper, wsl, platform):
                 self.assertIs(helper.has_window(), name != "linux")
 
-    def test_check_names_each_entry_that_cannot_ask_on_a_system_without_a_window(self):
+    NO_WINDOW = "no confirm window is possible on this system, so no entry can open here. Use Windows with WSL or macOS"
+
+    def test_check_says_plainly_that_no_entry_opens_on_a_system_without_a_window(self):
         helper = module()
-        self.write(dict(CONFIG, agent={"sample-project": {"agent": "claude", "cwd": "/srv/sample"}, "quiet": {"agent": "claude", "cwd": "/srv/sample", "confirm": False}},
-                        tmux={"demo": {"confirm": True}, "plain": {}}))
         want = [
-            "no confirm window: term/build asks first, and this system can show no window",
-            "no confirm window: tmux/demo asks first, and this system can show no window",
-            "no confirm window: ssh/lab-vm-01 asks first, and this system can show no window",
-            "no confirm window: agent/sample-project asks first, and this system can show no window",
-            "no confirm window: ide/sample-project asks first, and this system can show no window",
-            'These entries cannot open here. Put "confirm": false in an entry, or use Windows with WSL or macOS.',
+            "no confirm window: this system can show none, and every entry asks first, so no entry can open here. Use Windows with WSL or macOS.",
             "Edit these entries in %s" % self.config,
         ]
         for name, wsl, platform in self.SYSTEMS:
@@ -2157,53 +2119,39 @@ class NoWindowTest(Case):
                 self.assertEqual(code, 0, out)
                 lines = [line for line in out.splitlines() if not line.startswith(("missing folder", "absent program"))]
                 if name == "linux":
-                    self.assertEqual(lines[-7:], want)
+                    self.assertEqual(lines[-2:], want)
+                    self.assertNotIn("confirm\": false", out)
+                    self.assertNotIn("one click", out)
                 else:
                     self.assertNotIn("no confirm window", out)
-                    self.assertNotIn("cannot open here", out)
 
-    def test_check_adds_no_line_when_no_entry_asks(self):
-        helper = module()
-        self.write({"terminal": {"argv": ["term", "-e"]}, "term": {"home": {"cwd": "/"}},
-                    "agent": {"quiet": {"agent": "claude", "cwd": "/", "confirm": False}}, "agents": {"claude": ["sh"]}})
-        with self.on(helper, False, "linux"):
-            out = self.main(helper, "--check")[1]
-        self.assertEqual(out.splitlines()[2:], [
-            'terminal: ["term", "-e"]',
-            "opens without a question: agent/quiet",
-            'Each of these starts a command as soon as a link asks for it. '
-            'Remove "confirm": false from an entry to get a question first.',
-        ])
-
-    def test_the_log_says_what_to_do_when_the_system_has_no_window(self):
+    def test_a_system_without_a_window_opens_no_entry_and_the_log_says_so(self):
         helper = module()
         started, asked = [], []
         with self.on(helper, False, "linux", dry="0"), mock.patch.object(helper, "start", started.append), \
                 mock.patch.object(helper, "dialog", lambda message, ask: asked.append(message)):
             code, out = self.main(helper, "board-launcher://agent/sample-project")
-            text = ('no confirm window is possible on this system. Put "confirm": false in the entry '
-                    'agent/sample-project, or use Windows with WSL or macOS')
-            self.assertEqual((code, json.loads(out)), (1, {"state": "error", "text": text}))
+            self.assertEqual((code, json.loads(out)), (1, {"state": "error", "text": self.NO_WINDOW}))
             log = (Path(self.tmp.name) / "s" / "board-launcher" / "log").read_text()
             self.assertEqual(log.count("\n"), 1)
-            self.assertTrue(log.endswith(" error %s\n" % text), log)
+            self.assertTrue(log.endswith(" error %s\n" % self.NO_WINDOW), log)
             self.assertLessEqual(len(log), helper.LINE_LIMIT + 30)
             self.assertTrue(log.rstrip("\n").isprintable())
             self.assertEqual((started, asked), ([], []), "nothing starts and no window is tried")
-            self.assertEqual(self.main(helper, "board-launcher://tmux/demo")[0], 0, "an entry that does not ask still opens")
-            self.assertEqual(len(started), 1)
+            for key in ("tmux/demo", "tmux/plain", "term/home", "term/build", "ssh/lab-vm-01", "ide/sample-project"):
+                self.assertEqual(json.loads(self.main(helper, "board-launcher://" + key)[1])["text"], self.NO_WINDOW, key)
+            self.assertEqual((started, asked), ([], []))
 
     def test_a_dry_run_reports_the_same_error_when_the_system_has_no_window(self):
         helper = module()
-        text = ('no confirm window is possible on this system. Put "confirm": false in the entry '
-                'agent/sample-project, or use Windows with WSL or macOS')
         with self.on(helper, False, "linux"):
-            code, out = self.main(helper, "board-launcher://agent/sample-project")
-            self.assertEqual((code, json.loads(out)), (1, {"state": "error", "text": text}))
-            code, out = self.main(helper, "board-launcher://tmux/demo")
-            self.assertEqual((code, json.loads(out)["text"]), (0, "started"), "an entry that does not ask has a dry run")
+            for key in ("agent/sample-project", "tmux/demo", "tmux/plain", "term/home"):
+                code, out = self.main(helper, "board-launcher://" + key)
+                self.assertEqual((code, json.loads(out)), (1, {"state": "error", "text": self.NO_WINDOW}), key)
+            code, out = self.main(helper, "board-launcher://tmux/other")
+            self.assertEqual(json.loads(out)["text"], "target not listed", "an unlisted name keeps its own refusal")
         with self.on(helper, False, "linux", dry="0"), mock.patch.object(helper, "start", lambda argv: None):
-            self.assertEqual(json.loads(self.main(helper, "board-launcher://agent/sample-project")[1])["text"], text)
+            self.assertEqual(json.loads(self.main(helper, "board-launcher://agent/sample-project")[1])["text"], self.NO_WINDOW)
             self.assertEqual(sorted(p.name for p in (Path(self.tmp.name) / "s" / "board-launcher").iterdir()), ["log"],
                              "the refused launch takes no slot")
 
@@ -2424,7 +2372,9 @@ class ScriptTest(unittest.TestCase):
 
     def test_the_macos_install_asks_a_plain_question(self):
         text = self.script("install-macos.sh")
-        self.assertIn('echo "Did an iTerm tab open for $link?"', text)
+        self.assertIn('echo "A window asks if the link may open. Click OK within 30 seconds."', text)
+        self.assertIn("sleep 30", text)
+        self.assertIn('echo "Did you click OK, and did an iTerm tab open for $link?"', text)
         self.assertIn('echo "Then check that an iTerm tab opened for $link."', text)
         self.assertIn('"$python" -I "$dest/board_launcher.py" --report', text, "the report line stays")
 

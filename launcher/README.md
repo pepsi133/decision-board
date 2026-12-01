@@ -7,8 +7,8 @@ The key is a plain link with a URL scheme, `board-launcher://<action>/<name>`. A
 on your computer receives the URL. It looks up the action and the name in a configuration file that
 you own, and it refuses everything else. The browser needs no extension.
 
-The helper is for Windows with WSL and for macOS. A different system can show no confirm window, so
-an entry that asks first does not open there, and `--check` names each such entry.
+The helper is for Windows with WSL and for macOS. A different system can show no confirm window.
+Every entry asks first, so such a system opens no entry, and `--check` says so.
 
 The board page writes these links from the `launch` field of a card. The rules for the agent are in
 `../skills/decision-board/references/launch.md`. The helper, its tests and the install scripts are
@@ -18,7 +18,7 @@ in this folder. You install the helper yourself. An agent never runs the install
 
 - Windows with WSL and Windows Terminal: supported. The install and uninstall scripts are not yet tested by an independent run.
 - macOS with iTerm: built for macOS, not yet tested by an independent run.
-- Plain Linux: no confirm window is possible, so an entry that asks first does not open.
+- Plain Linux: no confirm window is possible, so no entry opens.
 
 Each artifact has its own frame address, so the "Always allow" choice of the browser for one board
 does not cover a different artifact. See "Chrome and the frame of a board".
@@ -94,7 +94,7 @@ saves beside the helper.
     "claude": ["claude"]
   },
   "agent": {
-    "sample-project": { "agent": "claude", "cwd": "~", "args": ["--continue"], "confirm": true }
+    "sample-project": { "agent": "claude", "cwd": "~", "args": ["--continue"] }
   },
   "ide": {
     "sample-project": { "path": "~" }
@@ -106,8 +106,6 @@ saves beside the helper.
 This is the content of `helper/config.example.json`. Each folder in the example is your home
 folder, `~`, because that folder exists on every computer. Replace it with the folders of your
 projects. A folder is an absolute path, or it starts with `~`.
-The `agent` entry of the example has `"confirm": true`. That value is the default for an `agent`
-entry, and the example writes it so that you see the key.
 
 | Key | Meaning |
 |---|---|
@@ -116,28 +114,20 @@ entry, and the example writes it so that you see the key.
 | `ssh.<name>` | Runs `ssh -- <destination>` in a new tab. `port` is optional, for example `"port": 22`, and adds `-p <port>` before the `--`. |
 | `agent.<name>` | Runs the words of the agent `agent`, then `args`, in the folder `cwd`, in a new tab. `agent` is a key of `agents`. |
 | `ide.<name>` | Runs `ide_command` with `path` as the last word. No terminal tab. The IDE starts detached, in a session of its own (`start_new_session`), not under a terminal and not under the helper or the macOS handler application: ending either does not end the IDE. `path` is absolute: `/…`, `~/…`, `C:\…` or `\\wsl.localhost\…`. |
-| `confirm` in an entry | `true` makes the helper ask you in a window before it opens that entry. `false` opens the entry with one click. The default is in the next table. An explicit value always wins. |
 | `ide_command` | The words that start your IDE. Necessary for `ide`. |
 | `agents` | An object. Each key is an agent name, and each value is the list of words that start that agent: the program and its fixed options, for example `"copilot": ["copilot"]` or `"claude-opus": ["claude", "--model", "opus"]`. Default `{"claude": ["claude"]}`. A key of `agents` replaces the default, so list `claude` again if you use it. The helper does not read the aliases of your shell, so write the words of an alias here. |
 | `terminal` | `"windows-terminal"` (default in WSL), `"iterm"` (default on macOS), or `{"argv": [...]}` for a different terminal: the helper adds its own command after these words. |
 | `wsl_distro` | The WSL distribution for the tab. Default: the one that the helper runs in. |
 | `wt_path` | The full path of `wt.exe`, if it is not on `PATH`. |
 
-The default of `confirm` is on for each entry that starts a command:
-
-| Entry | Default of `confirm` |
-|---|---|
-| `term` without `argv`, a plain login shell | `false`: one click opens it |
-| `term` with `argv` | `true`: the helper asks first |
-| `tmux` | `false`: one click opens it |
-| `ssh` | `true`: the helper asks first |
-| `agent` | `true`: the helper asks first |
-| `ide` | `true`: the helper asks first |
-
-A `tmux` entry has a session name and a folder. It has no key for a command, so it only attaches
-to the session or creates it. To switch the window off for one entry, put `"confirm": false` in that
-entry. To get the window for a `tmux` entry or a plain `term` entry, put `"confirm": true` in it.
-The helper refuses a configuration where `confirm` is not `true` or `false`.
+Every entry asks first: `term` with or without `argv`, `tmux`, `ssh`, `agent` and `ide`. No key
+switches the question off, and the helper refuses an entry that has the key `confirm`, with
+`true` or `false`. A tmux entry attaches to a session that already runs, for example a shell with more
+rights or an agent. A plain `term` entry opens a login shell in a focused tab, so the next text that
+you type goes there. An `ide` entry counts too, because an IDE that opens a folder can run code from
+that folder. Any web page can open a `board-launcher://` link, and with "Always allow" in the browser
+only the confirm window stands between the page and the entry. The words of `terminal.argv` run for
+every `term` entry, so that setting is a command of yours.
 
 A command in a tab starts through your login shell, so that it finds the same `PATH` as your terminal.
 The helper uses `SHELL` only when it is the full path of `bash`, `zsh`, `sh`, `dash` or `ksh` in
@@ -149,36 +139,31 @@ So an entry with a short command, for example `ls -l`, shows no output. Use an e
 you want to keep the tab.
 
 `board_launcher.py --check` prints one line for each entry, or the first error. The line shows
-the words that the entry runs, its folder, and if a question comes first.
+the words that the entry runs and its folder.
 It ends with status 1 for a broken configuration or a file that is not safe, and with status 0
 for each other result. For the example
 configuration of a user with the home folder `/home/user`, on Windows with WSL:
 
 ```text
-term/home  runs: your login shell  folder: /home/user  confirm: no
-term/sample-project  runs: ["ls", "-l"]  folder: /home/user  confirm: yes
-tmux/demo  runs: ["tmux", "new-session", "-A", "-s", "demo"]  folder: /home/user  confirm: no
-ssh/lab-vm-01  runs: ["ssh", "--", "user@lab-vm-01"]  folder: -  confirm: yes
-agent/sample-project  runs: ["claude", "--continue"]  folder: /home/user  confirm: yes
-ide/sample-project  runs: ["pycharm", "/home/user"]  folder: -  confirm: yes
+term/home  runs: your login shell  folder: /home/user
+term/sample-project  runs: ["ls", "-l"]  folder: /home/user
+tmux/demo  runs: ["tmux", "new-session", "-A", "-s", "demo"]  folder: /home/user
+ssh/lab-vm-01  runs: ["ssh", "--", "user@lab-vm-01"]  folder: -
+agent/sample-project  runs: ["claude", "--continue"]  folder: /home/user
+ide/sample-project  runs: ["pycharm", "/home/user"]  folder: -
 terminal: windows-terminal
 ```
 
 Read these lines after each change of the configuration. The words are in the form of JSON, so
-no character in a word can hide. `confirm:` shows the value that applies to the entry, from the
-entry itself or from the default.
-
-A line `opens without a question` names each entry that starts a command, a connection or an IDE
-and has `"confirm": false`. With `"confirm": false` in the `agent` entry of the example, the
-output has these lines:
+no character in a word can hide.
+With `"confirm": false` in the `agent` entry of the example, the check prints the error of the
+configuration, and no link opens:
 
 ```text
-agent/sample-project  runs: ["claude", "--continue"]  folder: /home/user  confirm: no
-opens without a question: agent/sample-project
-Each of these starts a command as soon as a link asks for it. Remove "confirm": false from an entry to get a question first.
+configuration error: agent.sample-project: "confirm" is not a key any more. Every entry asks first, and "confirm": false is refused for every kind of entry: a tmux entry attaches to a session that already runs, a plain shell opens in a focused tab, and any web page can open a board-launcher:// link. Remove "confirm" from the entry
 ```
 
-After these lines, it prints one line for each entry that cannot open on this computer:
+Then it prints one line for each entry that cannot open on this computer:
 
 ```text
 missing folder: tmux/demo needs /srv/work
@@ -186,13 +171,14 @@ absent program: tmux/demo needs tmux, which is not on PATH
 Edit these entries in ~/.config/board-launcher/config.json
 ```
 
-On a system that is not Windows with WSL and not macOS, it also prints one line for each entry that
-asks first, because no confirm window can show there:
+On a system that is not Windows with WSL and not macOS, it also prints one line, because every entry
+asks first and no confirm window can show there:
 
 ```text
-no confirm window: agent/sample-project asks first, and this system can show no window
-These entries cannot open here. Put "confirm": false in an entry, or use Windows with WSL or macOS.
+no confirm window: this system can show none, and every entry asks first, so no entry can open here. Use Windows with WSL or macOS.
 ```
+
+The error of a link on such a system says the same.
 
 The check looks for the program on the `PATH` of the call, and it starts nothing. A program that
 only your login shell finds can show as absent.
@@ -251,7 +237,10 @@ configuration that has one of them, and no link opens until you edit the file. T
 2. If you set `claude_command`, move its words to `agents.claude`: `"agents": {"claude": [...]}`.
    Delete `claude_command`.
 3. A card on a board that has a key `claude/<name>` needs the key `agent/<name>`.
-4. Publish the board page again, because the page has the list of actions.
+4. Delete the key `"confirm"`, with its value, from every entry of every action (`term`, `tmux`,
+   `ssh`, `agent`, `ide`). The helper refuses it now, `true` as well as `false`, and no link opens
+   until you remove it. Every entry asks first, a plain `term` entry and a `tmux` entry too.
+5. Publish the board page again, because the page has the list of actions.
 
 The program of an agent is in your configuration and not in the link, so a page cannot choose it.
 One terminal opens every tab, so there is no terminal for each agent. On macOS, a terminal other than
@@ -268,8 +257,9 @@ each script with `bash`, so that the file needs no executable bit.
 4. Check it: `python3 -I ~/.local/share/board-launcher/board_launcher.py --check`.
 5. Test without a browser. The script prints the command at its end, with a link for a name that
    your configuration has. With the example configuration it is
-   `(cd /mnt/c && cmd.exe /c start "" "board-launcher://term/home")`, and a Windows Terminal tab
-   opens in your home folder. `board_launcher.py --test-link` prints the link again.
+   `(cd /mnt/c && cmd.exe /c start "" "board-launcher://term/home")`. The helper asks first, as it
+   does for every entry. Click OK within 30 seconds, and a Windows Terminal tab opens in your home
+   folder. `board_launcher.py --test-link` prints the link again.
 6. Click a launch key. Chrome asks before it opens the helper.
 
 The script writes one registry key, `HKCU\Software\Classes\board-launcher`, with this command:
@@ -319,7 +309,9 @@ Read `helper/install-macos.sh` before you run it. You need iTerm. tmux is necess
    `launcher/`.
 2. Install: `bash helper/install-macos.sh`.
 3. When the script created your configuration from the example in this run, it opens the test
-   link `board-launcher://term/home`. An iTerm tab in your home folder is the expected result.
+   link `board-launcher://term/home`. The helper asks first, as it does for every entry: click OK
+   within 30 seconds, and an iTerm tab in your home folder opens. Cancel or no answer opens
+   nothing, which is also a correct result of the test.
    When your configuration was there before, the script opens no link, because the link can start
    a command of that configuration. It prints the command `open "<link>"` for you to run.
    macOS can ask one time if Board Launcher can control iTerm.
@@ -375,16 +367,15 @@ The list in your configuration limits what opens. It does not limit who asks.
   to include each later version of the board. It does not include a different artifact.
 
 So list a name only if it is safe that a stranger opens it at a bad moment. `--check` shows what
-each name runs and which names open without a question.
+each name runs.
 
-The helper asks you in a window before it opens an entry that starts a command: a `term` entry
-with `argv`, and each `ssh`, `agent` and `ide` entry. The window shows `action/name`. The helper
+The helper asks you in a window before it opens an entry: each `term`, `tmux`, `ssh`, `agent` and
+`ide` entry. The window shows `action/name`. The helper
 opens nothing unless you click OK within 30 seconds. If the window cannot show, the helper opens
 nothing and writes the error to the log.
 
-A `tmux` entry and a plain `term` entry open with one click, because they start no command of
-their own. Set `"confirm": true` in a `tmux` entry when its session holds a privileged shell.
-Set `"confirm": false` in an entry only if it is safe that a stranger starts its command.
+A `tmux` entry attaches to a session that already runs, and a plain `term` entry opens a login
+shell, so both ask, like every other entry. The helper does not accept the key `confirm` in any entry.
 
 The window has the buttons OK and Cancel, and Cancel is the default button. No letter key answers
 it. Enter, Space, Escape, a closed window and the end of the wait all open nothing.
@@ -421,7 +412,7 @@ helper does this:
   launch opens a visible tab or asks you first.
 - It shows a maximum of one message window each 30 seconds.
 - A request for a name that is not listed, and a malformed request, take no launch slot.
-- It asks before it starts a command, unless the entry has `"confirm": false`.
+- It asks before it opens an entry. A configuration cannot switch that question off for any entry.
 - It asks one confirmation question at a time. It refuses a request that comes while a question is
   open, with the log state `refused (a question is open)`. That request takes no launch slot.
 - After a question gets Cancel or no answer, it asks no new question for that name for 30 seconds.
@@ -431,8 +422,7 @@ helper does this:
   name. The log state is `refused (too many questions were declined)`.
 - Each ceiling is a denial that a caller can trigger. A caller that repeats one listed name stops
   that name only. A caller that rotates through the listed names and raises 6 questions that get
-  no answer stops each entry that asks first for 5 minutes. An entry that opens without a question
-  still opens. The design prefers this denial to a stream of windows that has no limit.
+  no answer stops each entry for 5 minutes. The design prefers this denial to a stream of windows that has no limit.
 - An OK answer takes no question slot. So a caller can raise one question after the other while you
   accept each one. Each OK opens only an entry that your configuration lists.
 - It writes its log and its other state files only as regular files, never through a symbolic link.
@@ -476,7 +466,7 @@ configuration. `--check`, `--report` and `--test-link` start nothing.
   text of the link. The name rule still decides, and a name that is not in the configuration
   opens nothing.
 - A launch opens a tab that takes the focus. Text that you type at that moment can go to that tab.
-  The helper cannot prevent this. Keep `confirm` on for an entry that takes input.
+  The helper cannot prevent this.
 - An `ssh`, `agent` or `ide` entry starts a program of your own configuration. The helper checks
   the form of each value. It cannot check what that program does.
 - Each user account on a computer needs its own install and its own configuration.
@@ -634,4 +624,4 @@ process with the start replaced. Each test sets `HOME`, `XDG_STATE_HOME` and
 `BOARD_LAUNCHER_CONFIG` to a folder of its own.
 The tests cover valid URLs,
 names that are not listed, malformed and hostile URLs, shell characters, long input, option-like
-arguments, bad configuration files, missing folders, absent programs and the default of `confirm`.
+arguments, bad configuration files, missing folders, absent programs, the refusal of the key `confirm` and the question for every kind of entry.

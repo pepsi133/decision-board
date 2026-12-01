@@ -37,9 +37,8 @@ Each point is in `launcher/helper/board_launcher.py`, and `launcher/tests/helper
 - File ownership checks. The helper refuses a configuration file that is a link, that belongs to a
   different user, or that other users can write. The same holds for its folder, and for the file
   that the install script saves beside the helper.
-- Confirm. An entry that starts a command opens only after the operator clicks OK in a window,
-  unless the entry has `"confirm": false`. A `tmux` entry and a plain `term` entry open with one
-  click by default. One question shows at a time.
+- Confirm. Every entry opens only after the operator clicks OK in a window, and no key switches
+  the question off. One question shows at a time.
 - The log keeps the length of a refused input, not its text.
 
 ## What the assessment must attack

@@ -33,8 +33,7 @@
       "cwd": "~",
       "args": [
         "--continue"
-      ],
-      "confirm": true
+      ]
     }
   },
   "ide": {
