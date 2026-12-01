@@ -1,4 +1,5 @@
-// The folder a test run writes in: $TMPDIR when set, else .ai_local/tmp/ at the repository root. The run removes
+// The folder a test run writes in: $TMPDIR when set, else .ai_local/tmp/ at the repository root. The folder is a
+// real path (no link in it), because /var is a link on macOS and the scripts print real paths. The run removes
 // its own folder, and the .ai_local folders it made when they are left empty.
 import fs from "node:fs";
 import path from "node:path";
@@ -11,7 +12,7 @@ export function makeTmp(prefix) {
     base = path.join(root, ".ai_local", "tmp");
     fs.mkdirSync(base, { recursive: true });
   }
-  return fs.mkdtempSync(path.join(base, prefix));
+  return fs.realpathSync(fs.mkdtempSync(path.join(base, prefix)));
 }
 export function removeTmp(dir) {
   fs.rmSync(dir, { recursive: true, force: true });
