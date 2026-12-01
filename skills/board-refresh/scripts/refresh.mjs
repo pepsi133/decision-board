@@ -13,6 +13,8 @@ const USAGE = `Usage: node ${SELF} <command> ...
       [--details <file>] [--min-rows <n>] [--allow-skipped]
       turn the rows of one source into a full card file for \`board.mjs sync <cards.json> --source <name>\`.
       The details go to <out>.details.json unless --details names another file.
+      --out and --details must lie inside the .board folder of the current directory; a link cannot lead out of it.
+      A path with .. is refused.
   xref <cards.json>...   list the keys that cards of more than one file share; it never merges`;
 
 const ID_CHARS = /[^A-Za-z0-9_\-.~:@+]/g;
@@ -184,6 +186,35 @@ function cardProblems(c, date, cfg, tz) {
   return out;
 }
 
+// The path with each link resolved, also for the part that does not exist yet: the real path of its deepest existing
+// folder or file, then the missing names. A dangling link stops the command, because a write would follow it.
+function realLoose(p) {
+  const rest = [];
+  for (let cur = path.resolve(p); ; ) {
+    try { return path.join(fs.realpathSync(cur), ...rest.reverse()); } catch (e) {
+      if (e.code !== "ENOENT" && e.code !== "ENOTDIR") fail("cannot resolve " + cur + ": " + e.code);
+    }
+    let dangling = false;
+    try { dangling = fs.lstatSync(cur).isSymbolicLink(); } catch (e) { /* not there */ }
+    if (dangling) fail(cur + ": a link that leads nowhere");
+    const up = path.dirname(cur);
+    if (up === cur) return path.resolve(p);
+    rest.push(path.basename(cur));
+    cur = up;
+  }
+}
+// The command writes only inside the .board folder of the current directory, the folder that the skill names in each
+// path. The real paths are compared, so that a link in the path cannot lead out.
+// A path with a .. segment is refused before any path.resolve: resolve removes .. as text, but the system follows a link
+// first and applies .. to its target, so the check and the write would see two files.
+function insideBoard(file, option) {
+  if (String(file).split("/").flatMap((s) => s.split(path.sep)).includes(".."))
+    fail(`map: ${option} ${file}: a path with .. is refused`);
+  const root = realLoose(".board"), rel = path.relative(root, realLoose(file));
+  if (rel === "" || rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel))
+    fail(`map: ${option} ${file}: the file must be inside the .board folder of the current directory (${root})`);
+}
+
 function cmdMap(a, log) {
   const rowsFile = a._[1], source = String(a.source || "").trim().toLowerCase();
   if (!rowsFile) fail("map: name the rows file");
@@ -191,6 +222,9 @@ function cmdMap(a, log) {
   // The same refusal as sync --source of the core script, which takes the card file this command writes.
   if (UNSAFE.has(source)) fail(`map: --source ${JSON.stringify(source)}: a source is not __proto__, constructor or prototype`);
   if (!a.out) fail("map: --out <cards.json>");
+  const detailsFile = a.details || a.out + ".details.json";
+  insideBoard(a.out, "--out");
+  insideBoard(detailsFile, a.details ? "--details" : "--out (the details file)");
   const minRows = a["min-rows"] === undefined ? 1 : Number(a["min-rows"]);
   if (!Number.isInteger(minRows) || minRows < 1) fail("map: --min-rows <n>, a whole number of 1 or more");
   const m = readJson(a.map, "--map");
@@ -261,7 +295,6 @@ function cmdMap(a, log) {
     cards.push(c);
   });
   const unused = Object.keys(over).filter((k) => !used.has(k));
-  const detailsFile = a.details || a.out + ".details.json";
   fs.mkdirSync(path.dirname(path.resolve(detailsFile)), { recursive: true });
   fs.writeFileSync(detailsFile, JSON.stringify({ rows: rows.length, cards: cards.length, dropped, skipped, unused_overrides: unused, notes,
     rules: Object.fromEntries(rules.map((x, j) => [x.name, hits[j]])) }, null, 1) + "\n");

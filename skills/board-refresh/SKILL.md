@@ -24,6 +24,8 @@ description: Refresh the cards of a decision board from outside sources, such as
 3. **Map.** Run
    `node R map .board/rows/tracker.json --map .board/maps/tracker.json --source tracker --out .board/tracker.json --config .board/config.merged.json`
    (written by `check` of the decision-board skill).
+   `--out` and the details file must lie inside the `.board` folder of the current directory. The script refuses any
+   other path, also a path that leads out through a link. A path with `..` is refused.
    It prints one line: rows, cards, dropped, skipped, unused overrides, matches per rule. Skip reasons are in
    `.board/tracker.json.details.json`. A skipped row, no rows, or fewer than `--min-rows` stops it
    without a card file. Pass `--allow-skipped` only once you know each skipped row.

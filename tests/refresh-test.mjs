@@ -15,6 +15,10 @@ const P = createRequire(import.meta.url)("./_page.js").load();
 const REFRESH = new URL("../skills/board-refresh/scripts/refresh.mjs", import.meta.url);
 
 const tmp = makeTmp("refresh-test-");
+// The command writes only inside .board of the current directory, so the test runs in its own folder.
+const BOARD = path.join(tmp, ".board");
+fs.mkdirSync(BOARD);
+process.chdir(tmp);
 let n = 0;
 function ok(name, fn) { fn(); n++; console.log("ok " + n + " " + name); }
 let k = 0;
@@ -43,7 +47,7 @@ const MAP = { key: "iid", title: "title", url: "web_url", created: "created_at",
   tags: [{ field: "labels.name", equals: "security", tag: "security" }, { field: "labels.name", equals: ["cost", "billing"], tag: "cost" }] };
 const CONFIG = { link_hosts: ["example.com"], tags: [{ id: "cost", label: "Costs money" }, { id: "security", label: "Security" }], tz: "UTC" };
 function map(rows = GOOD, m = MAP, ...more) {
-  const out = path.join(tmp, ++k + "-cards.json");
+  const out = path.join(BOARD, ++k + "-cards.json");
   const r = sh(run, "map", put("rows.json", rows), "--map", put("map.json", m), "--source", "tracker", "--out", out, ...more);
   const det = out + ".details.json";
   return Object.assign(r, { out, cards: fs.existsSync(out) ? read(out) : null, details: fs.existsSync(det) ? read(det) : null });
@@ -84,7 +88,7 @@ ok("map: a skipped row stops the map unless --allow-skipped; details go to <out>
   const ok2 = map(ROWS, MAP, "--allow-skipped");
   assert.equal(ok2.code, 0);
   assert.equal(ok2.cards.length, 4);
-  const custom = path.join(tmp, "d.json");
+  const custom = path.join(BOARD, "d.json");
   map(ROWS, MAP, "--allow-skipped", "--details", custom);
   assert.equal(read(custom).skipped.length, 2);
 });
@@ -147,7 +151,7 @@ ok("map: zero rows, fewer than --min-rows, a flag with no value, a bad equals or
 });
 
 ok("map: --source refuses a name outside the rule and the reserved names __proto__, constructor and prototype", () => {
-  const go = (src) => { const out = path.join(tmp, ++k + "-cards.json"); return Object.assign(sh(run, "map", put("rows.json", GOOD), "--map", put("map.json", MAP), "--source", src, "--out", out), { out }); };
+  const go = (src) => { const out = path.join(BOARD, ++k + "-cards.json"); return Object.assign(sh(run, "map", put("rows.json", GOOD), "--map", put("map.json", MAP), "--source", src, "--out", out), { out }); };
   for (const bad of ["__proto__", "constructor", "prototype", "Prototype"]) {
     const r = go(bad);
     assert.deepEqual([r.code, r.lines, fs.existsSync(r.out)], [1, [`map: --source ${JSON.stringify(bad.toLowerCase())}: a source is not __proto__, constructor or prototype`], false], bad);
@@ -419,6 +423,43 @@ ok("a dismissed card returns only when a new source input arrives", () => {
   const back = cmd("sync", rows("u2"), "--source", "tracker");
   assert.match(back.lines[0], / 1 changed \(rev up\), .* 1 reopened \(tracker-7\)$/);
   assert.deepEqual([card().status, card().rev], ["open", 2]);
+});
+ok("map: --out and --details must lie inside the .board folder, also through links and ..", () => {
+  const outside = fs.mkdtempSync(path.join(tmp, "outside-"));
+  fs.symlinkSync(outside, path.join(BOARD, "escape"));
+  fs.symlinkSync(path.join(outside, "target.json"), path.join(BOARD, "dangling.json"));
+  fs.writeFileSync(path.join(outside, "victim.json"), "keep");
+  fs.symlinkSync(path.join(outside, "victim.json"), path.join(BOARD, "victim-link.json"));
+  const go = (out, ...more) => sh(run, "map", put("rows.json", GOOD), "--map", put("map.json", MAP), "--source", "tracker", "--out", out, ...more);
+  const refused = (r, option) => { assert.equal(r.code, 1, r.text); assert.match(r.text, new RegExp("^map: " + option + " .*must be inside the .board folder"), r.text); };
+  refused(go(path.join(outside, "cards.json")), "--out");
+  refused(go("cards.json"), "--out");
+  refused(go(path.join(BOARD, "..", "cards.json")), "--out");
+  // Literal strings with .., which path.join would remove: the system follows a link before it applies ...
+  const dots = (r, option) => { assert.equal(r.code, 1, r.text); assert.match(r.text, new RegExp("^map: " + option + " .*a path with \\.\\. is refused"), r.text); };
+  dots(go(".board/escape/../x.json"), "--out");
+  dots(go(".board/../x.json"), "--out");
+  dots(go(BOARD + "/escape/../x.json"), "--out");
+  dots(go(path.join(BOARD, "ok.json"), "--details", ".board/escape/../x-details.json"), "--details");
+  dots(go(path.join(BOARD, "ok.json"), "--details", ".board/../x-details.json"), "--details");
+  dots(go(".board/sub/../again.json"), "--out");
+  refused(go(BOARD), "--out");
+  refused(go(path.join(BOARD, "escape", "cards.json")), "--out");
+  refused(go(path.join(BOARD, "escape", "new", "cards.json")), "--out");
+  refused(go(path.join(BOARD, "victim-link.json")), "--out");
+  refused(go(path.join(BOARD, "ok.json"), "--details", path.join(outside, "d.json")), "--details");
+  refused(go(path.join(BOARD, "ok.json"), "--details", path.join(BOARD, "escape", "d.json")), "--details");
+  const dang = go(path.join(BOARD, "dangling.json"));
+  assert.equal(dang.code, 1);
+  assert.match(dang.text, /a link that leads nowhere/);
+  assert.deepEqual(fs.readdirSync(outside).sort(), ["victim.json"], "nothing was written outside");
+  assert.equal(fs.readFileSync(path.join(outside, "victim.json"), "utf8"), "keep");
+  // A relative path inside .board, and a new folder below it, pass.
+  const fine = go(path.join(".board", "sub", "cards.json"));
+  assert.equal(fine.code, 0, fine.text);
+  assert.ok(fs.existsSync(path.join(BOARD, "sub", "cards.json.details.json")));
+  assert.equal(go(path.join(BOARD, "..", ".board", "again.json")).code, 0, "path.join removes .., so the script sees no ..");
+  assert.ok(!fs.existsSync(path.join(BOARD, "ok.json")) && !fs.existsSync(path.join(tmp, "x.json")), "nothing written by a refused call");
 });
 removeTmp(tmp);
 console.log(`${n} tests passed`);
