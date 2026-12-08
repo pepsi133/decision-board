@@ -841,14 +841,15 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   // that leaves the card list and comes back gets a new element, and its keys are still compared with these.
   var launchSeen = new Map();
   // The launch keys a card shows: the valid ones, at most SCHEMA.max.launch. key is action/name. A key with a label
-  // shows the label as the link and always the key after it. A label that reads like another key is not shown.
+  // shows the key as the text of the link and the label after it as plain text, so no label can stand in for a key.
+  // A label that reads like another key is not shown at all.
   function validLaunch(it) {
     var out = [];
     (Array.isArray(it.launch) ? it.launch : []).forEach(function (l) {
       if (out.length >= SCHEMA.max.launch || launchProblem(l)) return;
       var key = l.action + "/" + l.name, label = launchLabel(l.label);
       if (launchMimic(label, key)) label = "";
-      out.push({ href: SCHEMA.launchScheme + "://" + key, text: label || key, key: key, labelled: !!label });
+      out.push({ href: SCHEMA.launchScheme + "://" + key, text: key, key: key, label: label });
     });
     return out;
   }
@@ -1859,8 +1860,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       c.launchKey = launchKey; c.launch.textContent = "";
       keys.forEach(function (k, i) {
         c.launch.append(h("span", { class: "link" },
-          marks[i] === 2 ? h("a", { role: "link", "aria-disabled": "true", text: k.text }) : h("a", { href: k.href, target: "_blank", rel: "noopener noreferrer", text: k.text }),
-          k.labelled ? h("span", { class: "small muted key", text: " " + k.key }) : null,
+          marks[i] === 2 ? h("a", { class: "key", role: "link", "aria-disabled": "true", text: k.text }) : h("a", { class: "key", href: k.href, target: "_blank", rel: "noopener noreferrer", text: k.text }),
+          k.label ? h("span", { class: "small muted", text: " " + k.label }) : null,
           marks[i] ? h("span", { class: "tag soon", text: "changed" }) : null));
       });
     }

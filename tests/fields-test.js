@@ -30,11 +30,12 @@ ok("a launch key is an action of the list and a name of a-z 0-9 -; the page buil
   const shown = (launch) => plain(P.validLaunch(P.coerce("item", { id: "a", launch })));
   assert.deepEqual(shown([{ action: "tmux", name: "demo", label: " Open " }, { action: "ssh", name: "lab-vm-01" }, { action: "x", name: "y" }, "tmux/demo",
     { action: "tmux", name: "demo", url: "vscode://file/x", href: "https://example.com/" }]),
-    [{ href: "board-launcher://tmux/demo", text: "Open", key: "tmux/demo", labelled: true }, { href: "board-launcher://ssh/lab-vm-01", text: "ssh/lab-vm-01", key: "ssh/lab-vm-01", labelled: false },
-      { href: "board-launcher://tmux/demo", text: "tmux/demo", key: "tmux/demo", labelled: false }], "a url or href field of a key is not read");
-  assert.deepEqual(shown([{ action: "agent", name: "p", label: "term/home" }]), [{ href: "board-launcher://agent/p", text: "agent/p", key: "agent/p", labelled: false }],
+    [{ href: "board-launcher://tmux/demo", text: "tmux/demo", key: "tmux/demo", label: "Open" }, { href: "board-launcher://ssh/lab-vm-01", text: "ssh/lab-vm-01", key: "ssh/lab-vm-01", label: "" },
+      { href: "board-launcher://tmux/demo", text: "tmux/demo", key: "tmux/demo", label: "" }], "a url or href field of a key is not read");
+  assert.deepEqual(shown([{ action: "agent", name: "p", label: "term/home" }]), [{ href: "board-launcher://agent/p", text: "agent/p", key: "agent/p", label: "" }],
     "a label that reads like another key is not shown");
-  assert.equal(shown([{ action: "tmux", name: "demo", label: "tmux/demo" }])[0].labelled, true, "also a label equal to the key");
+  assert.equal(shown([{ action: "tmux", name: "demo", label: "tmux/demo" }])[0].label, "tmux/demo", "also a label equal to the key");
+  for (const k of shown([{ action: "tmux", name: "demo", label: "Op\u0435n" }, { action: "agent", name: "p", label: "\u0435" }])) assert.equal(k.text, k.key, "the text of the link is always the key");
   assert.equal(P.launchLabel("x".repeat(200)).length, 60);
   assert.equal(P.launchLabel("  Open\n the\t session  "), "Open the session");
   assert.equal(P.launchLabel("term/home\u202Eemoh/mret"), "term/home emoh/mret", "a direction override becomes a space");
@@ -60,8 +61,8 @@ ok("launchLabel: a blank-looking character becomes a space, and runs of spaces b
   assert.equal(P.launchLabel("Open" + "\u2800".repeat(80) + "tmux/demo"), "Open tmux/demo", "blanks cannot push text out of the 60 characters");
   assert.equal(P.launchLabel("Zażółć gęślą jaźń 日本語 ok"), "Zażółć gęślą jaźń 日本語 ok", "letters of any script stay");
   const shown = (label) => plain(P.validLaunch(P.coerce("item", { id: "a", launch: [{ action: "agent", name: "p", label }] })))[0];
-  assert.deepEqual(shown("\u2800\u3164"), { href: "board-launcher://agent/p", text: "agent/p", key: "agent/p", labelled: false });
-  assert.deepEqual(shown("term\u2800/\u3164home"), { href: "board-launcher://agent/p", text: "agent/p", key: "agent/p", labelled: false }, "blanks inside a key-like label do not hide it");
+  assert.deepEqual(shown("\u2800\u3164"), { href: "board-launcher://agent/p", text: "agent/p", key: "agent/p", label: "" });
+  assert.deepEqual(shown("term\u2800/\u3164home"), { href: "board-launcher://agent/p", text: "agent/p", key: "agent/p", label: "" }, "blanks inside a key-like label do not hide it");
 });
 ok("launchLabel: the cut at 60 characters counts code points and never splits a pair", () => {
   const A = "\u{1F600}", B = "\u{20BB7}";

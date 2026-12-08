@@ -33,7 +33,7 @@ Add a key when the card asks the operator to look at or do something in that pla
 |---|---|
 | `action` | One of `term`, `tmux`, `ssh`, `agent`, `ide` |
 | `name` | The operator's name for the target: 1 to 64 of `a-z`, `0-9` and `-`. The first character is a letter or a digit |
-| `label` | Optional text for the link: one line of at most 60 characters, no hidden, blank or direction characters, single spaces only. It must not read like the `action/name` of another key. The card always shows `action/name` after it |
+| `label` | Optional text for the link: one line of at most 60 characters, no hidden, blank or direction characters, single spaces only. It must not read like the `action/name` of another key. The link text of the card is always `action/name`, and the label follows it as plain text |
 
 A key holds names only. You cannot give a URL, a command, a path or a host: the page writes the link
 `board-launcher://<action>/<name>` itself, and the helper looks both names up. `sync` refuses a key

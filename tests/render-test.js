@@ -92,7 +92,7 @@ ok("a card renders only the valid links, with the parsed href, the label as text
   assert.deepEqual(htmlWrites, [], "no HTML is written");
   P.applyConfig({ tz: "UTC" });
 });
-ok("a card renders its valid launch keys as board-launcher links in a new tab, with action/name after a label", () => {
+ok("a card renders its valid launch keys as board-launcher links in a new tab, with the key as the link text", () => {
   P.applyConfig({ tz: "UTC" });
   P.launchSeen.clear();                                           // a new visit: the page showed no card yet
   const c = card(), label = "<img src=x onerror=alert(1)>";
@@ -102,10 +102,10 @@ ok("a card renders its valid launch keys as board-launcher links in a new tab, w
   P.renderMeta(c, it, Date.UTC(2026, 2, 3));
   const as = find(c.launch, "a");
   assert.deepEqual(as.map((a) => [a.getAttribute("href"), a.textContent, a.getAttribute("target"), a.getAttribute("rel")]),
-    [["board-launcher://tmux/demo", label, "_blank", "noopener noreferrer"], ["board-launcher://term/sample-project", "term/sample-project", "_blank", "noopener noreferrer"],
+    [["board-launcher://tmux/demo", "tmux/demo", "_blank", "noopener noreferrer"], ["board-launcher://term/sample-project", "term/sample-project", "_blank", "noopener noreferrer"],
       ["board-launcher://ide/x", "ide/x", "_blank", "noopener noreferrer"], ["board-launcher://agent/p", "agent/p", "_blank", "noopener noreferrer"]]);
-  assert.deepEqual(find(c.launch, "span").filter((s) => s.getAttribute("class") === "small muted key").map((s) => s.textContent), [" tmux/demo"],
-    "a label is followed by the real key; a label that reads like another key is not shown");
+  assert.deepEqual(find(c.launch, "span").filter((s) => s.getAttribute("class") === "small muted").map((s) => s.textContent), [" " + label],
+    "the link text is the key, a label follows as plain text; a label that reads like another key is not shown");
   assert.equal(c.launch.hidden, false);
   assert.deepEqual(htmlWrites, [], "no HTML is written");
   P.launchOn = false;
@@ -125,12 +125,12 @@ ok("a launch key that is new on an open card shows the tag changed and is no lin
   P.setTimeout = (f, ms) => { timers.push({ f, ms }); return timers.length; };
   P.schedule = () => { scheduled++; };
   const item = (launch) => P.coerce("item", { id: "a", launch });
-  // One row per key: [text of the link, href, target, aria-disabled, the tag text, the key after a label].
+  // One row per key: [text of the link, href, target, aria-disabled, the tag text, the label after the key].
   const rows = (c) => c.launch.children.map((sp) => { const a = find(sp, "a")[0], cls = (k) => find(sp, "span").filter((x) => x.getAttribute("class") === k).map((x) => x.textContent).join("|");
-    return [a.textContent, a.getAttribute("href"), a.getAttribute("target"), a.getAttribute("aria-disabled"), cls("tag soon"), cls("small muted key")]; });
-  const live = (text, key, lab) => [text, "board-launcher://" + key, "_blank", null, "", lab ? " " + key : ""];
-  const marked = (text, key, lab) => [text, "board-launcher://" + key, "_blank", null, "changed", lab ? " " + key : ""];
-  const inert = (text, key, lab) => [text, null, null, "true", "changed", lab ? " " + key : ""];
+    return [a.textContent, a.getAttribute("href"), a.getAttribute("target"), a.getAttribute("aria-disabled"), cls("tag soon"), cls("small muted")]; });
+  const live = (text, key, lab) => [lab ? key : text, "board-launcher://" + key, "_blank", null, "", lab ? " " + text : ""];
+  const marked = (text, key, lab) => [lab ? key : text, "board-launcher://" + key, "_blank", null, "changed", lab ? " " + text : ""];
+  const inert = (text, key, lab) => [lab ? key : text, null, null, "true", "changed", lab ? " " + text : ""];
   const c = card();
   const first = [{ action: "tmux", name: "demo", label: "Open the session" }, { action: "term", name: "home" }];
   P.renderMeta(c, item(first), T);
@@ -201,22 +201,22 @@ ok("a launch key that changes while its card is away from the board is new when 
   P.renderMeta(card(), item("gone", one), T);
   const back = card();
   P.renderMeta(back, item("gone", other), T + 5000);
-  assert.deepEqual(rows(back), [["Open the session", null, "changed"]], "the key under the same label is new: the tag, and no link");
+  assert.deepEqual(rows(back), [["tmux/other", null, "changed"]], "the key under the same label is new: the tag, and no link");
   assert.equal(timers.length, 1, "one timer to render again");
   P.renderMeta(back, item("gone", other), T + 6999);
-  assert.deepEqual(rows(back), [["Open the session", null, "changed"]], "still no link at 1.999 s");
+  assert.deepEqual(rows(back), [["tmux/other", null, "changed"]], "still no link at 1.999 s");
   P.renderMeta(back, item("gone", other), T + 7000);
-  assert.deepEqual(rows(back), [["Open the session", "board-launcher://tmux/other", "changed"]], "a link again after the wait");
+  assert.deepEqual(rows(back), [["tmux/other", "board-launcher://tmux/other", "changed"]], "a link again after the wait");
   // The wait does not start again when the card leaves and comes back once more within it.
   P.renderMeta(card(), item("gone2", one), T);
   P.renderMeta(card(), item("gone2", other), T + 5000);
   const again = card();
   P.renderMeta(again, item("gone2", other), T + 6000);
-  assert.deepEqual(rows(again), [["Open the session", null, "changed"]], "the same wait goes on in the new element");
+  assert.deepEqual(rows(again), [["tmux/other", null, "changed"]], "the same wait goes on in the new element");
   P.renderMeta(again, item("gone2", other), T + 7000);
   assert.equal(rows(again)[0][1], "board-launcher://tmux/other");
   // A card that the page never showed has no tag, also under an id that is a name on Object.prototype.
-  for (const id of ["never", "constructor", "__proto__"]) assert.deepEqual(rows((() => { const c = card(); P.renderMeta(c, item(id, one), T); return c; })()), [["Open the session", "board-launcher://tmux/demo", ""]], id);
+  for (const id of ["never", "constructor", "__proto__"]) assert.deepEqual(rows((() => { const c = card(); P.renderMeta(c, item(id, one), T); return c; })()), [["tmux/demo", "board-launcher://tmux/demo", ""]], id);
   P.setTimeout = wasTimeout; delete P.schedule;
 });
 ok("the page writes a launch link only from the scheme of the schema, and wires the device switch", () => {
