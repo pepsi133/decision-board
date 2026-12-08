@@ -300,6 +300,7 @@
       <h2>Tests and limits</h2>
       <ul class="checks">
         <li class="y"><span>Node tests, run with Node alone: the page logic (schema checks, config, tabs and guides, card states, the cards document and the Done section, Send and its batch, the text formatter, links, tags and the first-asked age) in a sandbox; the card's links and age line and the reference sanitizer against a small DOM stub; a check that HTML reaches the page only at its three known places; and every script command against a fixture state, a fixture dump and a stand-in database that refuses a wrong version as the real one does. No test renders the page in a real browser.</span></li>
+        <li class="n"><span>The scripts write the state, out, decisions, page, merged config, purge copy and refresh files through a handle opened with <code>O_NOFOLLOW</code>, so a link planted at the last path component is refused. A link in a folder of the path is still followed, and a platform without <code>O_NOFOLLOW</code> (Windows) writes plainly. This narrows a check-then-write race and a link inside the board; it is no defence against a hostile process that can write in the board folder.</span></li>
         <li class="n"><span>The tests do not run a full post, answer, read, ack and purge cycle on a real board.</span></li>
         <li class="n"><span>The tests do not cover a real phone, WebKit, or the Copy button inside claude.ai.</span></li>
       </ul>

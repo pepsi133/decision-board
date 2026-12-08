@@ -213,6 +213,19 @@ function insideBoard(file, option) {
   const root = realLoose(".board"), rel = path.relative(root, realLoose(file));
   if (rel === "" || rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel))
     fail(`map: ${option} ${file}: the file must be inside the .board folder of the current directory (${root})`);
+  try { if (fs.statSync(file).isDirectory()) fail(`map: ${option} ${file}: a folder, not a file`); } catch (e) { if (e instanceof Error && e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e; }
+}
+
+// Write a file through a handle that was opened without following a link at the last path component (O_NOFOLLOW), so a
+// link planted after the check refuses the write (ELOOP) and is not followed. O_NOFOLLOW covers only the last component: a
+// link in a folder of the path is still followed, and the folder check does not close that. Where the platform has no
+// O_NOFOLLOW (Windows), the write is a plain one.
+const NOFOLLOW = fs.constants.O_NOFOLLOW || 0;
+function writeNoFollow(file, data) {
+  let fd;
+  try { fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NOFOLLOW, 0o666); }
+  catch (e) { if (e.code === "ELOOP") fail(`map: ${file}: a link, not a file; the write is refused`); throw e; }
+  try { fs.writeFileSync(fd, data); } finally { fs.closeSync(fd); }
 }
 
 function cmdMap(a, log) {
@@ -296,7 +309,7 @@ function cmdMap(a, log) {
   });
   const unused = Object.keys(over).filter((k) => !used.has(k));
   fs.mkdirSync(path.dirname(path.resolve(detailsFile)), { recursive: true });
-  fs.writeFileSync(detailsFile, JSON.stringify({ rows: rows.length, cards: cards.length, dropped, skipped, unused_overrides: unused, notes,
+  writeNoFollow(detailsFile, JSON.stringify({ rows: rows.length, cards: cards.length, dropped, skipped, unused_overrides: unused, notes,
     rules: Object.fromEntries(rules.map((x, j) => [x.name, hits[j]])) }, null, 1) + "\n");
   const closedN = cards.filter((c) => c.status === "closed").length;
   const matched = rules.length ? "; rules matched: " + rules.map((x, j) => `${x.name} ${hits[j]}`).join(", ") : "";
@@ -304,7 +317,7 @@ function cmdMap(a, log) {
   if (!cards.length) fail(`${line}. No cards; nothing written. Details: ${detailsFile}`);
   if (skipped.length && !a["allow-skipped"]) fail(`${line}. Nothing written: fix the rows or the map, or pass --allow-skipped. Details: ${detailsFile}`);
   fs.mkdirSync(path.dirname(path.resolve(a.out)), { recursive: true });
-  fs.writeFileSync(a.out, JSON.stringify(cards, null, 1) + "\n");
+  writeNoFollow(a.out, JSON.stringify(cards, null, 1) + "\n");
   log(`${line} -> ${a.out}`);
   for (const n of notes) log(n);
 }

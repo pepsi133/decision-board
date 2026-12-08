@@ -49,6 +49,18 @@ dumps: <dir>/<collection>/<doc id>.json; a missing folder is an empty collection
 ISO 8601 with the offset of the config tz. Under every printed array, an "if refused" and an "if the reply is lost"
 line name the next command.`;
 
+// Write a file through a handle that was opened without following a link at the last path component (O_NOFOLLOW), so a
+// link planted after the check refuses the write (ELOOP) and is not followed. O_NOFOLLOW covers only the last component: a
+// link in a folder of the path is still followed, and the folder check does not close that. Where the platform has no
+// O_NOFOLLOW (Windows), the write is a plain one.
+const NOFOLLOW = fs.constants.O_NOFOLLOW || 0;
+function writeNoFollow(file, data, append) {
+  let fd;
+  try { fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | (append ? fs.constants.O_APPEND : fs.constants.O_TRUNC) | NOFOLLOW, 0o666); }
+  catch (e) { if (e.code === "ELOOP") fail(`${file}: a link, not a file; the write is refused`); throw e; }
+  try { fs.writeFileSync(fd, data); } finally { fs.closeSync(fd); }
+}
+
 // ---- the shared definitions of the page
 function loadPage() {
   const file = path.join(HERE, "..", "assets", "board.html"), page = fs.readFileSync(file, "utf8");
@@ -597,7 +609,7 @@ class Run {
       rows = rows.filter((x) => have[have.length - 1] !== line(x).trimEnd());
     }
     if (!rows.length) return;
-    fs.appendFileSync(file, head + rows.map(line).join(""));
+    writeNoFollow(file, head + rows.map(line).join(""), true);
   }
   // decisions.md: the lines of every acked batch that the dump no longer lists as waiting, once. Absence counts as
   // handled, so a failed dump must never reach this: its callers, read and adopt, run only with --dumped.
@@ -623,7 +635,7 @@ class Run {
         const f = path.join(sub, base + createHash("sha256").update(body).digest("hex").slice(0, 8) + ".json");
         fs.mkdirSync(sub, { recursive: true });
         for (const x of fs.readdirSync(sub)) if (x.startsWith(base) && /^[0-9a-f]{8}\.json$/.test(x.slice(base.length)) && path.join(sub, x) !== f) fs.rmSync(path.join(sub, x));
-        fs.writeFileSync(f, body);
+        writeNoFollow(f, body);
         out.file_path = f;
       }
       if (if_version !== undefined) out.if_version = if_version;
@@ -649,7 +661,7 @@ class Run {
     if (this.st.src_closed && !this.st.src_closed.length) delete this.st.src_closed;
     if (JSON.stringify(this.st) !== JSON.stringify(this.saved)) {
       fs.mkdirSync(this.dir, { recursive: true });
-      fs.writeFileSync(this.file + ".tmp", JSON.stringify(this.st, null, 1) + "\n");
+      writeNoFollow(this.file + ".tmp", JSON.stringify(this.st, null, 1) + "\n");
       fs.renameSync(this.file + ".tmp", this.file);
     }
     printWrites(list, log, this.ctx());
@@ -1767,7 +1779,7 @@ function cmdPurge(a, log) {
     .forEach((b) => rows.push(["batches", b.id, batches.get(b.id)]));
   rows.forEach(([c, id, d]) => pin(c, id, d));
   const stamp = P.compactStamp(now()), keep = path.join(r.dir, "purged", stamp);
-  const copy = (c, id, raw) => { fs.mkdirSync(path.join(keep, c), { recursive: true }); fs.writeFileSync(path.join(keep, c, fname(id) + ".json"), JSON.stringify(raw, null, 1) + "\n"); };
+  const copy = (c, id, raw) => { fs.mkdirSync(path.join(keep, c), { recursive: true }); writeNoFollow(path.join(keep, c, fname(id) + ".json"), JSON.stringify(raw, null, 1) + "\n"); };
   ids.forEach((id) => copy("cards", id, r.card(id)));
   rows.forEach(([c, id, d]) => copy(c, id, { version: d.version, data: d.data }));
   rows.forEach(([c, id, d]) => r.put("delete", c, id, null, d.version, undefined, "purge/" + stamp));
@@ -1965,7 +1977,7 @@ function cmdPage(a, log) {
   if (!/^<title>[^<]*<\/title>/.test(src)) fail("page: assets/board.html has no title on its first line");
   const out = path.join(r.dir, "board.html");
   fs.mkdirSync(r.dir, { recursive: true });
-  fs.writeFileSync(out, src.replace(/^<title>[^<]*<\/title>/, () => "<title>" + esc + "</title>"));
+  writeNoFollow(out, src.replace(/^<title>[^<]*<\/title>/, () => "<title>" + esc + "</title>"));
   log(`page: ${shownPath(rel(out))} titled ${q(full)}. Publish it with P1 and title ${q(full)}`);
 }
 
@@ -2134,7 +2146,7 @@ function cmdCheck(a, out) {
   errs.forEach((e) => log("problem: " + e));
   if (errs.length) { flush(); throw new Stop(errs.length + " problems"); }
   const mf = path.join(r.dir, "config.merged.json"), body = JSON.stringify(r.load.merged, null, 1) + "\n";
-  if (!fs.existsSync(mf) || fs.readFileSync(mf, "utf8") !== body) { fs.mkdirSync(r.dir, { recursive: true }); fs.writeFileSync(mf, body); }
+  if (!fs.existsSync(mf) || fs.readFileSync(mf, "utf8") !== body) { fs.mkdirSync(r.dir, { recursive: true }); writeNoFollow(mf, body); }
   const w = r.st.pending["meta/config"];
   const last = w && fs.existsSync(w.file_path) ? { data: JSON.parse(fs.readFileSync(w.file_path, "utf8")) } : null;
   if (!(last && stable(last.data) === stable(r.load.page))) r.pinned("set", "meta", "config", r.load.page);

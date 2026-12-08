@@ -1258,6 +1258,30 @@ ok("guide: the version comes from the state, else from the dump; only changed se
   const secs = JSON.parse(fs.readFileSync(writesOf(dumped(b, "guide", md3, "--id", "intl").lines)[0][0].file_path, "utf8")).sections.map((x) => x.id);
   assert.ok(secs[0] === "bersicht" && /^h[0-9a-z]+$/.test(secs[1]) && secs[1] !== secs[2] && secs[3] === secs[1] + "-2", secs.join());
 });
+ok("a link planted at the temp file of the state is refused at the write and not followed", () => {
+  if (!fs.constants.O_NOFOLLOW) return; // a platform without O_NOFOLLOW writes plainly
+  const b = fresh(), victim = path.join(tmp, "victim-state.txt");
+  fs.writeFileSync(victim, "keep");
+  fs.symlinkSync(victim, b.state + ".tmp");
+  const r = sync(b, [yn("planted-link")]);
+  assert.equal(r.code, 1, r.text);
+  assert.match(r.text, /a link, not a file; the write is refused/);
+  assert.equal(fs.readFileSync(victim, "utf8"), "keep");
+});
+ok("a link planted at a content-hashed out file is refused at the write and not followed", () => {
+  if (!fs.constants.O_NOFOLLOW) return; // a platform without O_NOFOLLOW writes plainly
+  const b = fresh(), f = file([yn("planted-out")]), outs = () => fs.readdirSync(path.join(b.board, "out"), { recursive: true }).filter((x) => x.endsWith(".json")).map((x) => path.join(b.board, "out", x));
+  assert.equal(cmd(b, "sync", f).code, 0);
+  const planted = outs(), victim = path.join(tmp, "victim-out.txt");
+  assert.ok(planted.length > 0);
+  fs.writeFileSync(victim, "keep");
+  for (const x of planted) { fs.rmSync(x); fs.symlinkSync(victim, x); }
+  fs.copyFileSync(path.join(FIX, "state.json"), b.state);
+  const r = cmd(b, "sync", f);
+  assert.equal(r.code, 1, r.text);
+  assert.match(r.text, /a link, not a file; the write is refused/);
+  assert.equal(fs.readFileSync(victim, "utf8"), "keep");
+});
 ok("guide: a reference guide link that the page would drop is refused at write time", () => {
   const b = fresh();
   cfgOf(b, (c) => { c.link_hosts = ["docs.example.com"]; });

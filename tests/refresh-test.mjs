@@ -424,6 +424,25 @@ ok("a dismissed card returns only when a new source input arrives", () => {
   assert.match(back.lines[0], / 1 changed \(rev up\), .* 1 reopened \(tracker-7\)$/);
   assert.deepEqual([card().status, card().rev], ["open", 2]);
 });
+ok("map: a link at the last component of --out or --details is refused at the write, not followed", () => {
+  if (!fs.constants.O_NOFOLLOW) return; // a platform without O_NOFOLLOW writes plainly
+  const real = path.join(BOARD, "real-target.json"), details = path.join(BOARD, "real-details.json");
+  fs.writeFileSync(real, "keep"); fs.writeFileSync(details, "keep");
+  fs.symlinkSync(real, path.join(BOARD, "alias-out.json")); fs.symlinkSync(details, path.join(BOARD, "alias-details.json"));
+  const go = (out, ...more) => sh(run, "map", put("rows.json", GOOD), "--map", put("map.json", MAP), "--source", "tracker", "--out", out, ...more);
+  let r = go(path.join(BOARD, "alias-out.json"));
+  assert.deepEqual([r.code, /a link, not a file/.test(r.text), fs.readFileSync(real, "utf8")], [1, true, "keep"], r.text);
+  r = go(path.join(BOARD, "fresh-out.json"), "--details", path.join(BOARD, "alias-details.json"));
+  assert.deepEqual([r.code, /a link, not a file/.test(r.text), fs.readFileSync(details, "utf8")], [1, true, "keep"], r.text);
+});
+ok("map: a folder as --out or --details is refused with a message, and nothing is written first", () => {
+  fs.mkdirSync(path.join(BOARD, "adir"), { recursive: true });
+  const go = (out, ...more) => sh(run, "map", put("rows.json", GOOD), "--map", put("map.json", MAP), "--source", "tracker", "--out", out, ...more);
+  let r = go(path.join(BOARD, "adir"));
+  assert.deepEqual([r.code, /a folder, not a file/.test(r.text), /EISDIR/.test(r.text), fs.existsSync(path.join(BOARD, "adir.details.json"))], [1, true, false, false], r.text);
+  r = go(path.join(BOARD, "dir-ok.json"), "--details", path.join(BOARD, "adir"));
+  assert.deepEqual([r.code, /a folder, not a file/.test(r.text), /EISDIR/.test(r.text)], [1, true, false], r.text);
+});
 ok("map: --out and --details must lie inside the .board folder, also through links and ..", () => {
   const outside = fs.mkdtempSync(path.join(tmp, "outside-"));
   fs.symlinkSync(outside, path.join(BOARD, "escape"));
