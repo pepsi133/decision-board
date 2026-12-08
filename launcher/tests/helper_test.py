@@ -1735,10 +1735,10 @@ class StateFolderTest(Case):
         for name in ("install-windows.sh", "install-macos.sh"):
             with self.subTest(name=name):
                 lines = [line.strip() for line in Path(HELPER).with_name(name).read_text().splitlines()]
-                self.assertIn('state="${XDG_STATE_HOME:-$HOME/.local/state}/board-launcher"', lines)
+                self.assertIn('state="$HOME/.local/state/board-launcher"', lines)
                 self.assertGreater(lines.index('private_folder "$state"'),
                                    lines.index('[ "$dry" = 1 ] && { echo "Dry run: nothing changed."; exit 0; }'))
-                self.assertLess(lines.index('private_folder "$state"'), lines.index('"$python" -I "$dest/board_launcher.py" --check || broken=1'))
+                self.assertLess(lines.index('private_folder "$state"'), lines.index('/usr/bin/env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" --check || broken=1'))
 
 
 class ConfirmTest(Case):
@@ -2206,10 +2206,10 @@ class ScriptTest(unittest.TestCase):
         for name in ("install-windows.sh", "install-macos.sh"):
             with self.subTest(name=name):
                 lines = [line.strip() for line in self.script(name).splitlines()]
-                self.assertIn('"$python" -I "$dest/board_launcher.py" --check || broken=1', lines)
+                self.assertIn('/usr/bin/env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" --check || broken=1', lines)
                 self.assertNotIn("--check || true", self.script(name))
                 at = lines.index('if [ "$broken" = 1 ]; then')
-                self.assertGreater(at, lines.index('"$python" -I "$dest/board_launcher.py" --check || broken=1'))
+                self.assertGreater(at, lines.index('/usr/bin/env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" --check || broken=1'))
                 self.assertIn("the check found a broken configuration or a file that is not safe", lines[at + 1])
                 self.assertEqual(lines[at + 2:at + 4], ["exit 1", "fi"])
                 self.assertEqual(lines[-1], "fi", "each other step comes before this end")
@@ -2355,6 +2355,64 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(branch, 'elif [ "$created" = 1 ]; then')
         self.assertIn('echo "Test it: open \\"$link\\""', lines)
 
+    def test_each_install_script_runs_the_helper_without_the_configuration_variable(self):
+        for name in ("install-windows.sh", "install-macos.sh"):
+            with self.subTest(name=name):
+                text = self.script(name)
+                calls = [line.strip() for line in text.splitlines() if "$dest/board_launcher.py" in line and not line.strip().startswith(("#", "echo", "put", "put "))
+                         and re.search(r'--(check|report|test-link)', line)]
+                self.assertGreaterEqual(len(calls), 2)
+                for call in calls:
+                    self.assertIn('env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py"', call)
+                for flag in ("--check", "--report", "--test-link"):
+                    self.assertEqual(text.count('"$python" -I "$dest/board_launcher.py" ' + flag),
+                                     text.count('env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" ' + flag), flag)
+                lines = text.splitlines()
+                at = [i for i, line in enumerate(lines) if line.startswith('if [ -n "${BOARD_LAUNCHER_CONFIG:-}" ]; then')]
+                self.assertEqual(len(at), 1)
+                self.assertLess(at[0], lines.index('echo "Helper:        $dest/board_launcher.py"'), "the line shows in the dry run too")
+                block = "\n".join(['config=/home/user/.config/board-launcher/config.json'] + lines[at[0]:at[0] + 3])
+                env = {k: v for k, v in os.environ.items() if k != "BOARD_LAUNCHER_CONFIG"}
+                done = subprocess.run(["bash", "-c", block], capture_output=True, text=True, env=env, timeout=20)
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+                env["BOARD_LAUNCHER_CONFIG"] = "/home/user/other.json"
+                done = subprocess.run(["bash", "-c", block], capture_output=True, text=True, env=env, timeout=20)
+                self.assertEqual(done.returncode, 0)
+                self.assertEqual(done.stdout.count("\n"), 1)
+                self.assertIn("ignores it", done.stdout)
+                self.assertIn("/home/user/.config/board-launcher/config.json", done.stdout)
+
+    def test_the_helper_call_of_an_install_script_does_not_see_the_variable(self):
+        tmp = tempfile.TemporaryDirectory(dir=os.path.realpath(tempfile.gettempdir()))
+        self.addCleanup(tmp.cleanup)
+        fake = Path(tmp.name) / "fake.sh"
+        fake.write_text('#!/bin/sh\nprintf "%s" "${BOARD_LAUNCHER_CONFIG-unset}${XDG_CONFIG_HOME-unset}${XDG_STATE_HOME-unset}"\n')
+        fake.chmod(0o700)
+        for name in ("install-windows.sh", "install-macos.sh"):
+            with self.subTest(name=name):
+                call = [line.strip() for line in self.script(name).splitlines() if "--test-link" in line and "env -u" in line][0]
+                call = call[call.index("env -u"):call.index(" 2>/dev/null")]
+                call = call.replace('"$python" -I "$dest/board_launcher.py"', '"$python"')
+                env = dict(os.environ, BOARD_LAUNCHER_CONFIG="/home/user/other.json", XDG_CONFIG_HOME="/home/user/c", XDG_STATE_HOME="/home/user/s")
+                done = subprocess.run(["bash", "-c", 'python="$1"; ' + call, "x", str(fake)], capture_output=True, text=True, env=env, timeout=20)
+                self.assertEqual((done.returncode, done.stdout), (0, "unsetunsetunset"))
+
+    def test_the_install_scripts_use_the_default_folders_and_say_that_they_ignore_xdg_variables(self):
+        for name in ("install-windows.sh", "install-macos.sh"):
+            with self.subTest(name=name):
+                text = self.script(name)
+                self.assertIn('config="$HOME/.config/board-launcher/config.json"', text)
+                self.assertNotIn("XDG_CONFIG_HOME:-$HOME", text)
+                lines = text.splitlines()
+                at = [i for i, line in enumerate(lines) if line.startswith('if [ -n "${XDG_CONFIG_HOME:-}"')][0]
+                block = "\n".join(lines[at:at + 3])
+                env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
+                done = subprocess.run(["bash", "-c", block], capture_output=True, text=True, env=env, timeout=20)
+                self.assertEqual((done.returncode, done.stdout), (0, ""))
+                done = subprocess.run(["bash", "-c", block], capture_output=True, text=True, env=dict(env, XDG_STATE_HOME="/home/user/s"), timeout=20)
+                self.assertEqual(done.returncode, 0)
+                self.assertIn("ignores them", done.stdout)
+
     def test_uninstall_says_what_stays(self):
         for name in ("uninstall-windows.sh", "uninstall-macos.sh"):
             with self.subTest(name=name):
@@ -2376,7 +2434,7 @@ class ScriptTest(unittest.TestCase):
         self.assertIn("sleep 30", text)
         self.assertIn('echo "Did you click OK, and did an iTerm tab open for $link?"', text)
         self.assertIn('echo "Then check that an iTerm tab opened for $link."', text)
-        self.assertIn('"$python" -I "$dest/board_launcher.py" --report', text, "the report line stays")
+        self.assertIn('env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" --report', text, "the report line stays")
 
     def test_the_windows_install_has_a_switch_for_the_plain_wsl_command(self):
         windows = self.script("install-windows.sh")

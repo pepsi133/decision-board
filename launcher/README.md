@@ -217,6 +217,13 @@ The order for the configuration path is `BOARD_LAUNCHER_CONFIG`, then
 variable that is empty counts as not set. The order for the state folder is
 `$XDG_STATE_HOME/board-launcher`, then `~/.local/state/board-launcher`.
 
+The install scripts run each helper call without `BOARD_LAUNCHER_CONFIG`, `XDG_CONFIG_HOME` and
+`XDG_STATE_HOME`. They use `~/.config/board-launcher/config.json` and `~/.local/state/board-launcher`, and they
+say so when one of these variables is set in your shell. The helper that the URL scheme starts later does not
+inherit a variable of your shell. A variable that a Windows user sets and passes through `WSLENV`, or that
+`launchctl setenv` sets on a Mac, does reach it, and then the helper reads another file than the one the
+install checked.
+
 When `HOME` is absent, the password database of the system gives the home folder. So a call with
 an empty environment still reaches your real configuration and your real state folder. A test or
 a second copy of the helper must set `HOME`, `XDG_STATE_HOME` and `BOARD_LAUNCHER_CONFIG` to stay

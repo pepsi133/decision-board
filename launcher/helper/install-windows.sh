@@ -10,8 +10,8 @@ dry=0
 [ "${1:-}" = "--dry-run" ] && dry=1
 here="$(cd "$(dirname "$0")" && pwd)"
 dest="${XDG_DATA_HOME:-$HOME/.local/share}/board-launcher"
-config="${XDG_CONFIG_HOME:-$HOME/.config}/board-launcher/config.json"
-state="${XDG_STATE_HOME:-$HOME/.local/state}/board-launcher"
+config="$HOME/.config/board-launcher/config.json"
+state="$HOME/.local/state/board-launcher"
 key='HKCU\Software\Classes\board-launcher'
 
 fail() { echo "install-windows: $*" >&2; exit 1; }
@@ -78,6 +78,14 @@ host="\"$conhost_win\" --headless "
 [ "${BOARD_LAUNCHER_PLAIN_WSL:-}" = 1 ] && host=""
 command="$host\"$wsl_win\" -d $distro -e $python -I $dest/board_launcher.py \"%1\""
 
+# The helper that the URL scheme starts later does not inherit a variable of this shell. Each helper call below
+# runs without it, so the test link, the report and the check read the file that this script names.
+if [ -n "${XDG_CONFIG_HOME:-}" ] || [ -n "${XDG_STATE_HOME:-}" ]; then
+  echo "XDG_CONFIG_HOME or XDG_STATE_HOME is set in this shell. The install ignores them, because the helper that the URL scheme starts does not get them. It uses the configuration file and the state folder named below."
+fi
+if [ -n "${BOARD_LAUNCHER_CONFIG:-}" ]; then
+  echo "BOARD_LAUNCHER_CONFIG is set in this shell. The install ignores it and uses the configuration file named below: $config"
+fi
 echo "Helper:        $dest/board_launcher.py"
 echo "Configuration: $config$([ -e "$config" ] && echo ' (exists, not changed)')"
 echo "State folder:  $state (mode 700)"
@@ -104,9 +112,9 @@ echo "Your configuration allows these entries. Read what each entry runs:"
 # The check ends with status 0 when it has notes only: a missing folder, an absent program.
 # It ends with status 1 for a broken configuration or a file that is not safe.
 broken=0
-"$python" -I "$dest/board_launcher.py" --check || broken=1
+/usr/bin/env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" --check || broken=1
 # The test link uses a name that the installed configuration has. The helper prints it.
-if ! link="$("$python" -I "$dest/board_launcher.py" --test-link 2>/dev/null)"; then
+if ! link="$(/usr/bin/env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" --test-link 2>/dev/null)"; then
   echo "The configuration has an error, so there is no test link. Correct $config, then run the check again."
 elif [ -z "$link" ]; then
   echo "Your configuration has no entry, so there is no test link. Add an entry to $config, for example \"term\": {\"home\": {\"cwd\": \"~\"}}."

@@ -17,8 +17,8 @@ dry=0
 [ "${1:-}" = "--dry-run" ] && dry=1
 here="$(cd "$(dirname "$0")" && pwd)"
 dest="$HOME/Library/Application Support/board-launcher"
-config="${XDG_CONFIG_HOME:-$HOME/.config}/board-launcher/config.json"
-state="${XDG_STATE_HOME:-$HOME/.local/state}/board-launcher"
+config="$HOME/.config/board-launcher/config.json"
+state="$HOME/.local/state/board-launcher"
 app="$HOME/Applications/Board Launcher.app"
 python="/usr/bin/python3"
 
@@ -50,6 +50,14 @@ put() {
 { [ -f "$python" ] && [ -x "$python" ]; } || { echo "install-macos: $python is absent or not executable" >&2; exit 1; }
 # Without the Command Line Tools, /usr/bin/python3 is a stub that shows an install offer on each click.
 xcode-select -p >/dev/null 2>&1 || { echo "install-macos: /usr/bin/python3 needs the Command Line Tools. Run: xcode-select --install" >&2; exit 1; }
+# The helper that the URL scheme starts later does not inherit a variable of this shell. Each helper call below
+# runs without it, so the test link, the report and the check read the file that this script names.
+if [ -n "${XDG_CONFIG_HOME:-}" ] || [ -n "${XDG_STATE_HOME:-}" ]; then
+  echo "XDG_CONFIG_HOME or XDG_STATE_HOME is set in this shell. The install ignores them, because the helper that the URL scheme starts does not get them. It uses the configuration file and the state folder named below."
+fi
+if [ -n "${BOARD_LAUNCHER_CONFIG:-}" ]; then
+  echo "BOARD_LAUNCHER_CONFIG is set in this shell. The install ignores it and uses the configuration file named below: $config"
+fi
 echo "Helper:        $dest/board_launcher.py"
 echo "Configuration: $config$([ -e "$config" ] && echo ' (exists, not changed)')"
 echo "State folder:  $state (mode 700)"
@@ -94,7 +102,7 @@ buddy=/usr/libexec/PlistBuddy
 codesign --force --sign - "$app"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
 # The test link uses a name that the installed configuration has. The helper prints it.
-if ! link="$("$python" -I "$dest/board_launcher.py" --test-link 2>/dev/null)"; then
+if ! link="$(/usr/bin/env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" --test-link 2>/dev/null)"; then
   echo "Installed. The configuration has an error, so no test link opens. Correct $config, then run this script again."
 elif [ -z "$link" ]; then
   echo "Installed. Your configuration has no entry, so no test link opens. Add an entry to $config, for example \"term\": {\"home\": {\"cwd\": \"~\"}}."
@@ -111,13 +119,13 @@ else
   echo "Test it: open \"$link\""
   echo "Then check that an iTerm tab opened for $link."
 fi
-"$python" -I "$dest/board_launcher.py" --report
+/usr/bin/env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" --report
 # What each entry runs. A line for each entry that cannot open yet follows.
 echo "Your configuration allows these entries. Read what each entry runs:"
 # The check ends with status 0 when it has notes only: a missing folder, an absent program.
 # It ends with status 1 for a broken configuration or a file that is not safe.
 broken=0
-"$python" -I "$dest/board_launcher.py" --check || broken=1
+/usr/bin/env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" --check || broken=1
 if [ "$broken" = 1 ]; then
   echo "install-macos: the helper is installed, but the check found a broken configuration or a file that is not safe. A line above names it. Correct it, then run: $python -I \"$dest/board_launcher.py\" --check" >&2
   exit 1
