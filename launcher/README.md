@@ -62,6 +62,21 @@ the Windows profile. The helper reads the file only when each of these rules hol
 - The file has a maximum of 256 KB. An entry takes about 100 bytes, so that size holds more than a
   thousand entries. The helper refuses a larger file before it parses it.
 - The folder of the file belongs to you, and no other user can write it. Keep it at mode `700`.
+- The file and the folder that holds it have no access control list (ACL). The mode bits do not show
+  an ACL, so a file at mode `600` can still let another account write it. The helper refuses any
+  ACL entry, also an entry that only denies, and the folder counts with its default ACL, which each
+  new entry below it inherits. When the helper cannot read the ACL, it refuses too. The message
+  names the path. `setfacl -b <path>` on Linux and `chmod -N <path>` on macOS remove the ACL.
+  The helper reads the ACL like this:
+  - Linux and WSL: the extended attribute `system.posix_acl_access` of the file, and
+    `system.posix_acl_access` and `system.posix_acl_default` of the folder. An absent attribute is no
+    ACL. A filesystem with no extended attributes holds no POSIX ACL, so it is no ACL there. Any
+    other error refuses. The kernel stores an ACL that only repeats the mode bits as mode bits
+    and keeps no attribute for it, so an attribute that exists is always an extra entry.
+  - macOS: `/bin/ls -le` for the file and `/bin/ls -led` for the folder. A `+` after the mode string,
+    or a numbered entry line such as ` 0: user:name allow read`, is an ACL. A file with extended
+    attributes shows `@` in place of the `+`, so the entry lines decide. Output that the helper does
+    not understand refuses.
 - Each folder above it, up to and including your home folder, belongs to you or to root. No other
   user can write it, unless the folder is sticky. `chmod go-w <folder>` corrects a folder that the
   helper names.
@@ -76,7 +91,15 @@ the Windows profile. The helper reads the file only when each of these rules hol
 The helper resolves the symbolic links in the folder path first, and it checks the folders of the
 resolved path. It opens the file one time and takes the owner, the mode and the content from that
 one open file. The same rules apply to `install.json`, the file that the Windows install script
-saves beside the helper.
+saves beside the helper, including the rule about ACLs.
+
+The helper does not read the ACL of the folders above the folder of the file. The rules above
+already limit them to your own folders and to folders of root that no other user can write, and a
+folder that others can write is sticky, so no one can rename the entries of yours. An ACL that
+you or root put on such a folder is outside what the helper checks. A check there would also refuse
+each Mac, because the home folder and its `Documents`, `Downloads` and `Library` folders carry the entry
+`group:everyone deny delete` from the system. Keep the configuration in `~/.config/board-launcher`,
+not in one of those folders.
 
 The helper refuses a file in which an object has the same key twice, for example two entries of the same name,
 and the error names the key. The last key would win otherwise, and a person who reads the file would see the first.
@@ -483,6 +506,10 @@ configuration. `--check`, `--report` and `--test-link` start nothing.
 - An `ssh`, `agent` or `ide` entry starts a program of your own configuration. The helper checks
   the form of each value. It cannot check what that program does.
 - Each user account on a computer needs its own install and its own configuration.
+- The ACL check reads POSIX ACLs and the NFSv4 attribute on Linux and the ACL of `ls -le` on macOS.
+  It does not read an ACL that a Windows mount keeps. It checks the file and
+  its own folder only, and it reads the ACL by the path on macOS, so it relies on the folder rules
+  for the time between the read and the use.
 - The exception for a folder that your own group can write trusts the local account list: the
   group database and the password database of the computer. The helper cannot see an account
   that those databases do not list. A directory service often does not list all accounts there.

@@ -3,13 +3,16 @@
 A launch runs with BOARD_LAUNCHER_DRY_RUN=1, or in this process with a start that is replaced, so nothing starts.
 """
 import contextlib
+import errno
 import importlib.util
 import io
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -2178,6 +2181,8 @@ class NoWindowTest(Case):
         stack.enter_context(mock.patch.dict(os.environ, {
             "BOARD_LAUNCHER_CONFIG": str(self.config), "XDG_STATE_HOME": self.tmp.name + "/s", "BOARD_LAUNCHER_DRY_RUN": dry}))
         stack.enter_context(mock.patch.object(helper, "is_wsl", lambda: wsl))
+        # The system is only named here. The files of the test have no ACL, and no reader of a different system runs.
+        stack.enter_context(mock.patch.object(helper, "acl_reader", lambda: (lambda fd, path, is_folder: False)))
         stack.enter_context(mock.patch.object(helper, "sys", types.SimpleNamespace(platform=platform, executable=sys.executable)))
         return stack
 
@@ -2276,6 +2281,210 @@ class NoWindowTest(Case):
                                  "could not ask for confirmation")
                 os.utime(self.tmp.name + "/s/board-launcher/last", (0, 0))
                 os.utime(self.tmp.name + "/s/board-launcher/last.agent.sample-project", (0, 0))
+
+
+class AclTest(Case):
+    """An access control list on the configuration or on its folder refuses the file, at any mode."""
+
+    # What `ls -le` and `ls -led` print on macOS, in the form that its manual gives.
+    MAC_PLAIN = "-rw-------  1 user  staff  412 Jan  5 10:00 /Users/user/.config/board-launcher/config.json\n"
+    MAC_FILE_ACL = ("-rw-------+ 1 user  staff  412 Jan  5 10:00 /Users/user/.config/board-launcher/config.json\n"
+                    " 0: user:other allow write\n")
+    MAC_XATTR_ONLY = ("-rw-------@ 1 user  staff  412 Jan  5 10:00 /Users/user/.config/board-launcher/config.json\n"
+                      "\tcom.apple.quarantine\t  22 \n")
+    MAC_XATTR_AND_ACL = MAC_XATTR_ONLY + " 0: group:everyone deny write\n"
+    MAC_FOLDER_PLAIN = "drwx------  2 user  staff  64 Jan  5 10:00 /Users/user/.config/board-launcher\n"
+    MAC_FOLDER_ACL = ("drwx------+ 2 user  staff  64 Jan  5 10:00 /Users/user/.config/board-launcher\n"
+                      " 0: user:other allow list,add_file,search,delete_child\n"
+                      " 1: user:other allow file_inherit,directory_inherit,write\n")
+
+    def ls(self, output, code=0):
+        return mock.Mock(return_value=subprocess.CompletedProcess([], code, output.encode(), b""))
+
+    def mac(self, output, folder=False, code=0):
+        helper, run = module(), self.ls(output, code)
+        with mock.patch.object(helper.subprocess, "run", run):
+            found = helper.macos_acl(None, "/p", folder)
+        self.last = run.call_args
+        return found
+
+    def test_macos_reads_the_plus_mark_and_the_numbered_entry_lines(self):
+        self.assertIs(self.mac(self.MAC_PLAIN), False)
+        self.assertIs(self.mac(self.MAC_FILE_ACL), True)
+        self.assertIs(self.mac(self.MAC_XATTR_ONLY), False, "an extended attribute is no ACL")
+        self.assertIs(self.mac(self.MAC_XATTR_AND_ACL), True, "the @ mark hides the +, the entry line shows it")
+        self.assertIs(self.mac(self.MAC_FOLDER_PLAIN, True), False)
+        self.assertIs(self.mac(self.MAC_FOLDER_ACL, True), True)
+
+    def test_macos_runs_the_fixed_ls_with_led_for_a_folder_and_le_for_a_file(self):
+        self.mac(self.MAC_PLAIN)
+        self.assertEqual(self.last[0][0], ["/bin/ls", "-le", "--", "/p"])
+        self.mac(self.MAC_FOLDER_PLAIN, True)
+        self.assertEqual(self.last[0][0], ["/bin/ls", "-led", "--", "/p"])
+        self.assertEqual(self.last[1]["env"], {"LC_ALL": "C"})
+
+    def test_macos_output_that_is_not_understood_is_an_error_not_no_acl(self):
+        for output, code in (("", 0), ("ls: /p: No such file or directory\n", 1), (self.MAC_PLAIN, 1), ("total 0\n", 0),
+                             ("-rw-------. 1 user staff 1 Jan 5 10:00 f\n", 0)):
+            with self.subTest(output=output, code=code), self.assertRaises(OSError):
+                self.mac(output, code=code)
+
+    def test_a_file_name_cannot_hide_an_acl_or_forge_a_pass(self):
+        # A name with a line break can add a line that looks like an entry. That only refuses more.
+        forged = "-rw-------  1 user  staff  1 Jan  5 10:00 a\n 0: user:x allow read\n"
+        self.assertIs(self.mac(forged), True)
+
+    def getxattr(self, present):
+        """A replacement of os.getxattr: `present` names the attributes that exist, others raise the error that is mapped to them."""
+        def get(fd, name):
+            self.asked.append(name)
+            value = present.get(name, errno.ENODATA)
+            if isinstance(value, int):
+                raise OSError(value, os.strerror(value))
+            return value
+        self.asked = []
+        return get
+
+    def linux(self, present, folder=False):
+        helper = module()
+        with mock.patch.object(helper.os, "getxattr", self.getxattr(present)):
+            return helper.linux_acl(7, "/p", folder)
+
+    def test_linux_reads_the_access_attribute_of_a_file_and_both_attributes_of_a_folder(self):
+        # The bytes are the value that the kernel returns for a named user entry.
+        blob = b"\x02\x00\x00\x00\x01\x00\x06\x00\xff\xff\xff\xff\x02\x00\x06\x00\xd2\x04\x00\x00\x04\x00\x00\x00\xff\xff\xff\xff"
+        self.assertIs(self.linux({}), False)
+        self.assertEqual(self.asked, ["system.nfs4_acl", "system.posix_acl_access"], "a file has no default ACL to read")
+        self.assertIs(self.linux({"system.posix_acl_access": blob}), True)
+        self.assertIs(self.linux({}, True), False)
+        self.assertEqual(self.asked, ["system.nfs4_acl", "system.posix_acl_access", "system.posix_acl_default"])
+        self.assertIs(self.linux({"system.posix_acl_default": blob}, True), True, "an inheritable default ACL refuses a folder")
+
+    def test_linux_an_nfs4_acl_refuses(self):
+        self.assertIs(self.linux({"system.nfs4_acl": b"x"}), True)
+        self.assertIs(self.linux({"system.nfs4_acl": errno.EOPNOTSUPP}), False)
+
+    def test_linux_a_filesystem_with_no_attributes_has_no_acl_and_any_other_error_refuses(self):
+        for number in (errno.ENODATA, errno.ENOTSUP):
+            with self.subTest(number=number):
+                self.assertIs(self.linux({"system.posix_acl_access": number, "system.posix_acl_default": number}, True), False)
+        for number in (errno.EACCES, errno.EIO, errno.EBADF, errno.EPERM):
+            with self.subTest(number=number), self.assertRaises(OSError):
+                self.linux({"system.posix_acl_access": number})
+
+    def read(self, helper, reader, path=None):
+        with mock.patch.object(helper, "acl_reader", lambda: reader):
+            return helper.read_safe(path or self.config)
+
+    def test_a_file_or_a_folder_with_an_acl_is_refused_with_the_path_and_the_remedy(self):
+        helper = module()
+        seen = []
+
+        def reader(fd, path, is_folder):
+            seen.append((path, is_folder))
+            return (is_folder and wanted == "folder") or (not is_folder and wanted == "file")
+        for wanted, path in (("file", self.config), ("folder", self.config.parent)):
+            with self.subTest(wanted=wanted):
+                data, why = self.read(helper, reader)
+                self.assertIsNone(data)
+                self.assertIn("has an access control list", why)
+                self.assertIn("setfacl -b %s" % shlex.quote(str(path)), why)
+                self.assertTrue(why.startswith("the %s " % wanted))
+        self.assertEqual(seen[0], (str(self.config.parent), True), "the folder is read first")
+        self.assertIn((str(self.config), False), seen)
+
+    def test_the_remedy_on_macos_is_chmod_n(self):
+        helper = module()
+        with mock.patch.object(helper, "acl_reader", lambda: (lambda fd, path, is_folder: True)), \
+                mock.patch.object(helper, "sys", types.SimpleNamespace(platform="darwin")):
+            why = helper.acl_why(None, "/Users/user/.config/board-launcher", True)
+        self.assertEqual(why, "the folder /Users/user/.config/board-launcher has an access control list. "
+                              "Remove it with: chmod -N /Users/user/.config/board-launcher")
+
+    def test_an_acl_that_cannot_be_read_refuses_the_file(self):
+        helper = module()
+        for error in (OSError(errno.EACCES, "denied"), subprocess.TimeoutExpired("ls", 10)):
+            for reader in (mock.Mock(side_effect=error), None):
+                with self.subTest(error=error, reader=reader):
+                    data, why = self.read(helper, reader)
+                    self.assertIsNone(data)
+                    self.assertIn("access control list of the folder", why)
+                    self.assertIn("cannot be read", why)
+        self.assertEqual(self.read(helper, lambda fd, path, folder: False)[1], "")
+
+    def test_a_missing_file_is_still_a_missing_file(self):
+        helper = module()
+        self.config.unlink()
+        self.assertEqual(self.read(helper, lambda fd, path, folder: True), (None, helper.MISSING))
+
+    def test_load_config_and_check_report_the_acl_and_start_nothing(self):
+        helper = module()
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config), "XDG_STATE_HOME": self.tmp.name + "/s"}), \
+                mock.patch.object(helper, "acl_reader", lambda: (lambda fd, path, folder: not folder)), \
+                contextlib.redirect_stdout(out):
+            code = helper.check()
+        self.assertEqual(code, 1)
+        self.assertIn("configuration error: the file %s has an access control list" % self.config, out.getvalue())
+
+    def test_the_saved_install_file_has_the_same_rule(self):
+        copy = Path(self.tmp.name) / "installed"
+        copy.mkdir(mode=0o700)
+        shutil.copy(HELPER, copy / "board_launcher.py")
+        saved = copy / "install.json"
+        saved.write_text("{}")
+        saved.chmod(0o600)
+        spec = importlib.util.spec_from_file_location("board_launcher", str(copy / "board_launcher.py"))
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        with mock.patch.object(helper, "acl_reader", lambda: (lambda fd, path, folder: not folder)):
+            found, why = helper.saved_install()
+        self.assertIsNone(found)
+        self.assertIn("the file %s has an access control list" % saved, why)
+
+    def real_acl(self, target, name):
+        """Sets a real ACL with a named user on the path through the kernel, or skips the test when the filesystem cannot."""
+        blob = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", tag, perm, who) for tag, perm, who in (
+            (1, 6 if name.endswith("access") else 7, 0xffffffff), (2, 6, 4242), (4, 0, 0xffffffff), (0x10, 6, 0xffffffff), (0x20, 0, 0xffffffff)))
+        try:
+            os.setxattr(str(target), name, blob)
+        except (OSError, AttributeError) as why:
+            self.skipTest("this filesystem takes no ACL here: %s" % why)
+
+    def test_a_real_acl_refuses_a_file_at_mode_600_and_a_folder_at_mode_700(self):
+        if not sys.platform.startswith("linux"):
+            self.skipTest("the real ACL test uses the attributes of Linux")
+        helper = module()
+        folder = Path(self.tmp.name) / "acl"
+        folder.mkdir(mode=0o700)
+        target = folder / "config.json"
+        shutil.copy(self.config, target)
+        target.chmod(0o600)
+        self.assertEqual(helper.read_safe(target)[1], "", "no ACL, no refusal")
+        self.real_acl(target, "system.posix_acl_access")
+        target.chmod(0o600)
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        self.assertIn("the file %s has an access control list" % target, helper.read_safe(target)[1])
+        os.removexattr(str(target), "system.posix_acl_access")
+        self.assertEqual(helper.read_safe(target)[1], "")
+        self.real_acl(folder, "system.posix_acl_default")
+        self.assertIn("the folder %s has an access control list" % folder, helper.read_safe(target)[1])
+        os.removexattr(str(folder), "system.posix_acl_default")
+        self.real_acl(folder, "system.posix_acl_access")
+        folder.chmod(0o700)
+        self.assertIn("the folder %s has an access control list" % folder, helper.read_safe(target)[1])
+
+    def test_setfacl_removes_the_acl_that_the_message_names(self):
+        if not shutil.which("setfacl"):
+            self.skipTest("setfacl is not installed")
+        helper = module()
+        done = subprocess.run(["setfacl", "-m", "u:%d:rw" % (os.getuid() + 1), str(self.config)], capture_output=True)
+        if done.returncode != 0:
+            self.skipTest("this filesystem takes no ACL: %s" % done.stderr.decode(errors="replace"))
+        self.config.chmod(0o600)
+        self.assertIn("setfacl -b", helper.read_safe(self.config)[1])
+        subprocess.run(["setfacl", "-b", str(self.config)], check=True)
+        self.assertEqual(helper.read_safe(self.config)[1], "")
 
 
 class ScriptTest(unittest.TestCase):

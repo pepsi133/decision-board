@@ -18,6 +18,7 @@ Standard library only. Python 3.8 or later.
 The install scripts start this file with python3 -I, the isolated mode. Python then loads no
 module from the folder of the helper, from PYTHONPATH or from the user site folder.
 """
+import errno
 import fcntl
 import grp
 import json
@@ -264,24 +265,118 @@ def open_folder(path):
         return None, MISSING if isinstance(why, FileNotFoundError) else "the folder %s is a link or cannot be opened" % tried
 
 
+ACL_ACCESS, ACL_DEFAULT = "system.posix_acl_access", "system.posix_acl_default"
+NFS4_ACL = "system.nfs4_acl"
+# What `ls -le` prints in front of a file name: the mode string, then one mark. "+" is an access control list.
+# "@" is an extended attribute, and it hides the "+", so the numbered entry lines decide too.
+LS_MODE = re.compile(r"[-bcdlpsw?][-rwxsStTlL]{9}([ @+])")
+LS_ENTRY = re.compile(r" \d+: ")
+
+
+def linux_acl(fd, path, is_folder):
+    """True when the file or folder behind the descriptor has a POSIX access control list. Raises OSError for an unclear answer.
+
+    The kernel keeps an ACL that only repeats the mode bits as mode bits and stores no attribute for
+    it, so the presence of system.posix_acl_access is a real extra entry. A folder can carry a default
+    ACL too, which each new entry below it inherits. An absent attribute (ENODATA) is no ACL. A
+    filesystem with no extended attributes (ENOTSUP) holds no POSIX ACL, because the ACL is stored as
+    that attribute. Any other error, such as EACCES or EIO, is not an answer, so it is raised.
+    An NFSv4 ACL (system.nfs4_acl) is an ACL too, so its presence refuses.
+    """
+    try:
+        os.getxattr(fd, NFS4_ACL)
+        return True
+    except OSError:
+        pass
+    for name in (ACL_ACCESS, ACL_DEFAULT) if is_folder else (ACL_ACCESS,):
+        try:
+            os.getxattr(fd, name)
+            return True
+        except OSError as why:
+            if why.errno not in (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP):
+                raise
+    return False
+
+
+def macos_acl(fd, path, is_folder):
+    """True when `/bin/ls -le` (`-led` for a folder) shows an access control list on the path. Raises OSError for an unclear answer.
+
+    The first line has the mode string and one mark. "+" is an ACL. "@" is an extended attribute and
+    takes the place of the "+", so a line of an entry (" 0: user:name allow read") counts too.
+    Any other first line, a failed run or no output is not an answer.
+    """
+    done = subprocess.run(["/bin/ls", "-led" if is_folder else "-le", "--", path], stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=10, env={"LC_ALL": "C"})
+    lines = done.stdout.decode("utf-8", "replace").split("\n")
+    mode = LS_MODE.match(lines[0])
+    if done.returncode != 0 or mode is None:
+        raise OSError("ls gave no usable answer")
+    return mode.group(1) == "+" or any(LS_ENTRY.match(line) for line in lines[1:])
+
+
+def acl_reader():
+    """The function that reads the ACL on this system, or None for a system that has none."""
+    return linux_acl if sys.platform.startswith("linux") else macos_acl if sys.platform == "darwin" else None
+
+
+def acl_why(fd, path, is_folder):
+    """Why a file or folder that names programs is not safe because of an access control list, or "" when it has none.
+
+    Any entry refuses, also an entry that only denies. The mode bits do not show an ACL, and an
+    ACL can let a different account write at mode 600. When the ACL cannot be read, the answer is a refusal too.
+    """
+    kind, where = "folder" if is_folder else "file", shlex.quote(plain(path))
+    try:
+        found = acl_reader()(fd, path, is_folder)
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError):
+        return "the access control list of the %s %s cannot be read, so the %s is refused" % (kind, where, kind)
+    if not found:
+        return ""
+    remedy = "chmod -N" if sys.platform == "darwin" else "setfacl -b"
+    return "the %s %s has an access control list. Remove it with: %s %s" % (kind, where, remedy, where)
+
+
 def read_safe(path):
     """Reads a file that names programs. Returns (bytes, ""), or (None, why) when it is not safe to read.
 
     One descriptor serves the check and the read, so the file that passed the check is the file
     that is read. The open never goes through a link and never waits for a FIFO. The file must be
     a regular file of this user with a maximum of FILE_LIMIT bytes, and no other user can have
-    write access to it. open_folder gives the rules for the folders above it. `why` is MISSING
-    when no file is at the path.
+    write access to it. The file and the folder that holds it must have no access control list
+    (acl_why). open_folder gives the rules for the folders above it, and those folders are not
+    read for an ACL: their owner is you or root, and folder_rule already lets them be unwritable
+    by others. `why` is MISSING when no file is at the path.
     """
     folder_, why = open_folder(Path(path).parent)
     if why:
         return None, why
+    # The path that the macOS reader gets. The folders above the file are not writable by other users
+    # (folder_rule), so no other user can put a different folder or file there between the checks.
+    here = os.path.realpath(str(Path(path).parent))
     try:
         fd = os.open(Path(path).name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0), dir_fd=folder_)
     except FileNotFoundError:
         return None, MISSING
     except OSError:
         return None, "the file is a link or not a regular file"
+    else:
+        # O_PATH, which open_folder may use, does not allow reading an attribute, so the folder opens again for the read.
+        try:
+            again = os.open(".", os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0), dir_fd=folder_)
+        except OSError:
+            again = None
+        why = "unchecked"
+        try:
+            why = acl_why(again, here, True) if again is not None else (
+                "the access control list of the folder %s cannot be read, so the folder is refused" % shlex.quote(plain(here)))
+        finally:
+            if again is not None:
+                os.close(again)
+            if why:
+                # Also when acl_why raised: the descriptor of the file is not used any more.
+                os.close(fd)
+        if why:
+            return None, why
     finally:
         os.close(folder_)
     try:
@@ -292,6 +387,9 @@ def read_safe(path):
             return None, "the file or its folder belongs to a different user"
         if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
             return None, "the file is writable by other users (chmod 600)"
+        why = acl_why(fd, os.path.join(here, Path(path).name), False)
+        if why:
+            return None, why
         # The size of the descriptor refuses a large file before a read. The read stops one byte
         # after the limit, for a file that grows after that look.
         data = b""
