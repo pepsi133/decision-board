@@ -7,7 +7,10 @@ refuses everything else. No part of the URL reaches a command line except the
 two names, and each name matches [a-z0-9][a-z0-9-]{0,63}.
 
   board_launcher.py <url>                    called by the operating system
-  board_launcher.py --run <action> <target>  called inside the new terminal tab
+  board_launcher.py --run <action> <target> <approval>
+                                             called inside the new terminal tab. The approval is the
+                                             sha256:<64 hex digits> that the first call computed for the
+                                             entry that you confirmed, and a call without it refuses
   board_launcher.py --check                  print what each entry runs, and what cannot open.
                                              Status 1 for a broken configuration or an unsafe file, else 0
   board_launcher.py --report                 print one line about this installation
@@ -21,6 +24,8 @@ module from the folder of the helper, from PYTHONPATH or from the user site fold
 import errno
 import fcntl
 import grp
+import hashlib
+import hmac
 import json
 import os
 import pwd
@@ -39,6 +44,8 @@ ACTIONS = TAB_ACTIONS + ("ide",)
 NAME = r"[a-z0-9][a-z0-9-]{0,63}"
 URL_RE = re.compile(r"board-launcher://(%s)/(%s)/?" % ("|".join(ACTIONS), NAME))
 NAME_RE = re.compile(NAME)
+# The approval cannot be an entry name: a name has no colon.
+APPROVAL_RE = re.compile(r"sha256:[0-9a-f]{64}")
 # No dot and no colon: tmux reads them as the separators of a window and a pane.
 SESSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 DESTINATION_RE = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.@-]{0,254}")
@@ -641,6 +648,24 @@ def tab_command(cfg, action, target):
     raise Refused("bad name")
 
 
+def approval(cfg, action, target):
+    """The approval of one tab entry: "sha256:" and the hash of everything that decides what the tab runs.
+
+    The call that asks the question computes it, and the call inside the tab computes it again from
+    its own read of the configuration. The record has the resolved command words and the folder, the
+    entry, the name of its agent, the terminal values, and the path of the configuration file, so a
+    changed file, a changed part that the entry pulls in, or another file gives another hash. The
+    record is JSON with sorted keys and ASCII only, so that both calls make the same bytes.
+    """
+    argv, cwd = tab_command(cfg, action, target)
+    entry = cfg[action][target]
+    record = {"version": 1, "config": os.path.realpath(str(config_path())), "action": action, "target": target,
+              "argv": argv, "cwd": cwd, "entry": entry, "agent": entry["agent"] if action == "agent" else None,
+              "terminal": cfg["terminal"], "wsl_distro": cfg["wsl_distro"], "wt_path": cfg["wt_path"]}
+    body = json.dumps(record, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(body.encode("ascii")).hexdigest()
+
+
 def entry_folder(action, entry):
     """The folder that an entry needs on this machine, or None."""
     if action == "ide":
@@ -784,9 +809,9 @@ def launch_command(cfg, action, target):
         if not cfg["ide_command"]:
             raise Failed("configuration: ide_command is missing")
         return cfg["ide_command"] + [entry["path"]]
-    # The tab starts this helper again with the two names. The real command
-    # never crosses the terminal program's own command line.
-    again = [sys.executable or "python3", "-I", os.path.abspath(__file__), "--run", action, target]
+    # The tab starts this helper again with the two names and the approval of the entry. The real command
+    # never crosses the terminal program's own command line, and the second call runs only the entry that this call read.
+    again = [sys.executable or "python3", "-I", os.path.abspath(__file__), "--run", action, target, approval(cfg, action, target)]
     terminal = cfg["terminal"]
     if terminal == "windows-terminal":
         wt = cfg["wt_path"] or windows_program("wt.exe", "wt_path")
@@ -1186,9 +1211,16 @@ def from_url(args):
 
 
 def run_in_tab(args):
-    if len(args) != 2:
-        raise Refused("bad name")
-    argv, cwd = tab_command(load_config(), args[0], args[1])
+    """Runs a tab entry that the call of the URL approved. A call without that approval, or with another one, starts nothing.
+
+    A person who types --run has no approval: the question window comes only before the first call.
+    """
+    if len(args) != 3 or APPROVAL_RE.fullmatch(args[2]) is None:
+        raise Failed("this call has no valid approval of an entry. A link asks the question and passes it, so click the link")
+    cfg = load_config()
+    argv, cwd = tab_command(cfg, args[0], args[1])
+    if not hmac.compare_digest(approval(cfg, args[0], args[1]), args[2]):
+        raise Failed("the entry %s/%s or its configuration changed after you approved it, so nothing started. Click the link again" % (args[0], args[1]))
     # No command: the tab is a plain login shell in the folder.
     argv = [login_shell(), "-lc", TAB_SHELL, "sh"] + argv if argv else [login_shell(), "-l"]
     dry = os.environ.get("BOARD_LAUNCHER_DRY_RUN") == "1"

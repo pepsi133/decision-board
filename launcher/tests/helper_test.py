@@ -27,6 +27,8 @@ EXAMPLE = Path(HELPER).with_name("config.example.json")
 
 # Every entry asks first. A test of the launch path answers the question through the mock of the dialog in
 # real(), and a dry run asks nothing.
+# A well-formed approval that no entry has.
+DIGEST = "sha256:" + "0" * 64
 CONFIG = {
     "terminal": {"argv": ["term", "-e"]},
     "term": {"home": {}, "build": {"cwd": "/srv/work", "argv": ["make", "all targets"]}},
@@ -100,8 +102,18 @@ class Case(unittest.TestCase):
         self.state = Path(state)
         return done.returncode, json.loads(done.stdout) if done.stdout.strip().startswith("{") else done.stdout
 
+    def approved(self, action, target, env=None):
+        """The approval that the helper computes for an entry of the file at self.config, as the call of the URL passes it."""
+        helper = module()
+        with mock.patch.dict(os.environ, dict(env or {}, BOARD_LAUNCHER_CONFIG=str(self.config))):
+            return helper.approval(helper.load_config(), action, target)
+
     def again(self, action, target):
-        return [sys.executable, "-I", HELPER, "--run", action, target]
+        return [sys.executable, "-I", HELPER, "--run", action, target, self.approved(action, target)]
+
+    def run_tab(self, action, target, env=None):
+        """The call that the tab makes: --run with the approval of the entry in the file as it is now."""
+        return self.call("--run", action, target, self.approved(action, target, env), env=env)
 
     def real(self, url, state=None):
         """A launch that is not a dry run, in this process. The start and the windows are replaced.
@@ -211,7 +223,7 @@ class UrlTest(Case):
         self.write(dict(CONFIG, tmux={"0-a-": {}, "a" * 64: {}}))
         self.assertEqual(self.call("board-launcher://tmux/0-a-")[0], 0)
         self.assertEqual(self.call("board-launcher://tmux/" + "a" * 64)[0], 0)
-        self.assertEqual(self.call("--run", "tmux", "-demo")[1]["text"], "bad name")
+        self.assertEqual(self.call("--run", "tmux", "-demo", DIGEST)[1]["text"], "bad name")
 
     def test_more_than_one_argument_is_refused(self):
         self.assertEqual(self.call("board-launcher://tmux/demo", "board-launcher://tmux/demo")[0], 2)
@@ -219,8 +231,8 @@ class UrlTest(Case):
         self.assertEqual(self.call()[0], 2)
 
     def test_arguments_that_look_like_options_reach_only_listed_names(self):
-        self.assertEqual(self.call("--run")[0], 2)
-        self.assertEqual(self.call("--run", "tmux", "other")[0], 2)
+        self.assertEqual(self.call("--run")[0], 1)
+        self.assertEqual(self.call("--run", "tmux", "other", DIGEST)[0], 2)
 
     # On Windows the link is the first word of the command line of the helper. A caller can add words
     # after it: with a quote in the link, or with a Windows variable whose value has a space. The next
@@ -254,7 +266,7 @@ class UrlTest(Case):
                 self.assertNotIn("dry-run ", log)
 
     def test_an_option_matches_the_first_argument_exactly(self):
-        self.assertEqual(self.call("--run", "term", "home")[0], 0, "the exact word is the option")
+        self.assertEqual(self.run_tab("term", "home")[0], 0, "the exact word is the option")
         near = ("--run term home", "--run=term", "--run=", "--run\tterm", "--run ", " --run", "\t--run", "--RUN", "--Run", "-run",
                 "---run", "--runx", "\u2014run", "\u2013\u2013run", "\u2212\u2212run", "\u2010\u2010run", "\uff0d\uff0drun",
                 "--check ", "--CHECK", "--check=1", "--report ", "--Report", "--report=1", "--test-link ", "--TEST-LINK",
@@ -295,13 +307,17 @@ class UrlTest(Case):
         self.assertEqual(main("--run", "term", "home"), 0)
         self.assertEqual(calls, [["term", "home"]])
 
-    def test_run_with_a_wrong_count_of_names_is_refused_as_a_bad_name(self):
-        for names in ((), ("term",), ("term", "home", "extra"), ("term", "home", "")):
+    def test_run_without_a_valid_approval_starts_nothing(self):
+        for names in ((), ("term",), ("term", "home"), ("term", "home", "extra"), ("term", "home", ""),
+                      ("term", "home", "home"), ("term", "home", DIGEST[:-1]), ("term", "home", DIGEST.upper()),
+                      ("term", "home", "sha256:" + "g" * 64), ("term", "home", DIGEST + "0"), ("term", "home", DIGEST, "x"),
+                      ("term", "home", DIGEST.replace("sha256:", "sha1:"))):
             with self.subTest(names=names):
                 code, reply = self.call("--run", *names)
-                self.assertEqual((code, reply), (2, {"state": "refused", "text": "bad name"}))
+                self.assertEqual((code, reply["state"]), (1, "error"))
+                self.assertIn("no valid approval", reply["text"])
                 log = (self.state / "board-launcher" / "log").read_text()
-                self.assertRegex(log, r"\A\S+ refused \(bad name\) %d argument\(s\), \d+ character\(s\)\n\Z" % (len(names) + 1))
+                self.assertRegex(log, r"\A\S+ error this call has no valid approval")
 
     def test_the_log_keeps_the_length_of_a_refused_input_and_not_its_text(self):
         self.call("board-launcher://tmux/\x1b[31mEVIL$(id)")
@@ -590,7 +606,7 @@ class TerminalTest(Case):
         code, reply = self.call("board-launcher://ssh/lab-vm-01")
         self.assertEqual(reply["argv"][:2], ["osascript", "-e"])
         self.assertEqual(len(reply["argv"]), 4)
-        self.assertTrue(reply["argv"][3].endswith(" --run ssh lab-vm-01"))
+        self.assertTrue(reply["argv"][3].endswith(" --run ssh lab-vm-01 " + self.approved("ssh", "lab-vm-01")))
         self.assertNotIn("lab-vm-01", reply["argv"][2])
 
 
@@ -605,22 +621,22 @@ class RunTest(Case):
 
     def test_a_dry_run_reports_a_folder_that_is_missing(self):
         os.rmdir(self.work)
-        code, reply = self.call("--run", "tmux", "demo")
+        code, reply = self.run_tab("tmux", "demo")
         self.assertEqual((code, reply["text"]),
                          (1, "the folder %s does not exist. Edit the entry tmux/demo in %s" % (self.work, self.config)))
         Path(self.work).write_text("")
-        self.assertEqual(self.call("--run", "tmux", "demo")[0], 1, "a file in the place of the folder")
-        self.assertEqual(self.call("--run", "tmux", "plain")[0], 0, "an entry with no folder")
+        self.assertEqual(self.run_tab("tmux", "demo")[0], 1, "a file in the place of the folder")
+        self.assertEqual(self.run_tab("tmux", "plain")[0], 0, "an entry with no folder")
 
     def run_argv(self, action, target):
-        code, reply = self.call("--run", action, target, env={"SHELL": "/bin/zsh"})
+        code, reply = self.run_tab(action, target, env={"SHELL": "/bin/zsh"})
         self.assertEqual(code, 0, reply)
         self.assertEqual(reply["argv"][:2], ["/bin/zsh", "-lc"])
         self.assertEqual(reply["argv"][3], "sh")
         return reply["argv"][4:], reply["cwd"]
 
     def test_term_without_a_command_is_a_login_shell_in_the_folder(self):
-        code, reply = self.call("--run", "term", "home", env={"SHELL": "/bin/zsh"})
+        code, reply = self.run_tab("term", "home", env={"SHELL": "/bin/zsh"})
         self.assertEqual((code, reply["argv"], reply["cwd"]), (0, ["/bin/zsh", "-l"], self.tmp.name))
 
     def test_term_with_a_command_keeps_each_word(self):
@@ -642,7 +658,7 @@ class RunTest(Case):
         for shell in ("/bin/bash", "/usr/bin/bash", "/bin/zsh", "/usr/bin/ksh", "/bin/sh", "/bin/dash"):
             with self.subTest(shell=shell), mock.patch.dict(os.environ, {"SHELL": shell}):
                 self.assertEqual(helper.login_shell(), shell)
-        code, reply = self.call("--run", "term", "build", env={"SHELL": "/srv/other/bash"})
+        code, reply = self.run_tab("term", "build", env={"SHELL": "/srv/other/bash"})
         self.assertNotEqual(reply["argv"][0], "/srv/other/bash")
         self.assertRegex(reply["argv"][0], r"^/(usr/)?bin/(bash|zsh|sh|dash|ksh)$")
 
@@ -676,10 +692,10 @@ class RunTest(Case):
                 self.assertIn("agent sample-project", " ".join(reply["argv"]))
 
     def test_ide_and_unlisted_names_are_refused(self):
-        self.assertEqual(self.call("--run", "ide", "sample-project")[0], 2)
-        self.assertEqual(self.call("--run", "tmux", "other")[0], 2)
-        self.assertEqual(self.call("--run", "tmux", "demo; id")[0], 2)
-        self.assertEqual(self.call("--run", "tmux")[0], 2)
+        self.assertEqual(self.call("--run", "ide", "sample-project", DIGEST)[0], 2)
+        self.assertEqual(self.call("--run", "tmux", "other", DIGEST)[0], 2)
+        self.assertEqual(self.call("--run", "tmux", "demo; id", DIGEST)[0], 2)
+        self.assertEqual(self.call("--run", "tmux")[0], 1)
 
 
 class ConfigTest(Case):
@@ -777,7 +793,7 @@ class ConfigTest(Case):
         self.assertNotIn("missing folder", out)
         self.assertIn(" folders=ok ", self.call("--report", env={"HOME": home})[1])
         for action, name in (("term", "sample-project"), ("tmux", "demo"), ("agent", "sample-project")):
-            self.assertEqual(self.call("--run", action, name, env={"HOME": home})[1]["cwd"], home)
+            self.assertEqual(self.run_tab(action, name, env={"HOME": home})[1]["cwd"], home)
         self.assertEqual(self.call("board-launcher://ide/sample-project", env={"HOME": home})[1]["argv"][-1], home)
 
     def machine(self):
@@ -870,7 +886,7 @@ class ConfigTest(Case):
 
     def test_a_missing_folder_at_launch_names_the_entry_and_the_file_to_edit(self):
         work, gone, env = self.machine()
-        code, reply = self.call("--run", "tmux", "demo", env=dict(env, BOARD_LAUNCHER_DRY_RUN="0"))
+        code, reply = self.run_tab("tmux", "demo", env=dict(env, BOARD_LAUNCHER_DRY_RUN="0"))
         self.assertEqual(code, 1, reply)
         self.assertEqual(reply["text"], "the folder %s does not exist. Edit the entry tmux/demo in %s" % (gone, self.config))
 
@@ -1011,7 +1027,7 @@ class ConfigTest(Case):
         for action, name in (("tmux", "demo"), ("tmux", "plain"), ("agent", "sample-project")):
             code, reply = self.call("board-launcher://%s/%s" % (action, name))
             self.assertEqual((code, "confirm" in reply), (0, False))
-        self.assertEqual(self.call("--run", "tmux", "plain")[0], 0, "the tab does not ask again")
+        self.assertEqual(self.run_tab("tmux", "plain")[0], 0, "the tab does not ask again")
 
     def test_a_missing_file_and_bad_json_are_errors(self):
         self.assertIn("not valid JSON", self.refused_config("{"))
@@ -2485,6 +2501,148 @@ class AclTest(Case):
         self.assertIn("setfacl -b", helper.read_safe(self.config)[1])
         subprocess.run(["setfacl", "-b", str(self.config)], check=True)
         self.assertEqual(helper.read_safe(self.config)[1], "")
+
+
+class ApprovalTest(Case):
+    """The tab runs only the entry that the question approved: the second call checks a hash of that entry."""
+
+    def setUp(self):
+        super().setUp()
+        self.sample = self.tmp.name + "/sample"
+        os.mkdir(self.sample)
+        self.base = dict(CONFIG, agents={"claude": ["claude"], "other": ["other-agent", "--fast"]},
+                         agent={"a": {"agent": "claude", "cwd": self.sample, "args": ["--continue"]}},
+                         tmux={"demo": {"session": "Demo_1", "cwd": self.sample}, "plain": {}},
+                         ssh={"lab-vm-01": {"destination": "user@lab-vm-01", "port": 2222}},
+                         term={"home": {}, "build": {"cwd": self.sample, "argv": ["make", "all"]}})
+        self.write(self.base)
+
+    def run_in_process(self, *args):
+        """The tab call in this process, with the exec replaced. Returns (result, the exec calls)."""
+        helper, execs = module(), []
+        with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config), "BOARD_LAUNCHER_DRY_RUN": "0"}), \
+                mock.patch.object(helper.os, "chdir", lambda path: None), \
+                mock.patch.object(helper.os, "execvp", lambda *a: execs.append(a)):
+            try:
+                helper.run_in_tab(list(args))
+                return "ran", execs
+            except helper.Failed as why:
+                return str(why), execs
+
+    def test_the_approval_is_one_fixed_word_that_no_entry_name_can_be(self):
+        helper = module()
+        for action, name in (("term", "build"), ("tmux", "demo"), ("ssh", "lab-vm-01"), ("agent", "a")):
+            with self.subTest(entry=(action, name)):
+                word = self.approved(action, name)
+                self.assertRegex(word, r"\Asha256:[0-9a-f]{64}\Z")
+                self.assertIsNone(helper.NAME_RE.fullmatch(word))
+
+    def test_the_url_call_passes_the_approval_of_the_entry_as_the_last_word_of_the_tab_command(self):
+        for action, name in (("term", "build"), ("tmux", "demo"), ("ssh", "lab-vm-01"), ("agent", "a")):
+            with self.subTest(entry=(action, name)):
+                code, reply = self.call("board-launcher://%s/%s" % (action, name))
+                self.assertEqual(reply["argv"][-4:], ["--run", action, name, self.approved(action, name)])
+
+    def test_an_unchanged_configuration_runs_the_entry(self):
+        for action, name in (("term", "build"), ("tmux", "demo"), ("ssh", "lab-vm-01"), ("agent", "a"), ("term", "home")):
+            with self.subTest(entry=(action, name)):
+                result, execs = self.run_in_process(action, name, self.approved(action, name))
+                self.assertEqual((result, len(execs)), ("ran", 1))
+                code, reply = self.run_tab(action, name)
+                self.assertEqual((code, reply["state"]), (0, "ok"))
+
+    def test_a_configuration_that_changes_between_the_two_calls_starts_nothing(self):
+        approved = self.approved("term", "build")
+        changed = json.loads(json.dumps(self.base))
+        changed["term"]["build"]["argv"] = ["make", "evil"]
+        self.write(changed)
+        result, execs = self.run_in_process("term", "build", approved)
+        self.assertEqual(execs, [])
+        self.assertIn("term/build or its configuration changed after you approved it, so nothing started", result)
+        code, reply = self.call("--run", "term", "build", approved)
+        self.assertEqual((code, reply["state"]), (1, "error"))
+        self.assertIn("changed after you approved it", reply["text"])
+        self.assertIn("error the entry term/build", (self.state / "board-launcher" / "log").read_text())
+
+    def mutate(self, edit):
+        changed = json.loads(json.dumps(self.base))
+        edit(changed)
+        return changed
+
+    def test_each_part_that_decides_what_runs_changes_the_approval(self):
+        other = Path(self.tmp.name) / "other"
+        other.mkdir()
+        edits = {
+            "term argv": ("term", "build", lambda c: c["term"]["build"].update(argv=["make", "all", "x"])),
+            "term cwd": ("term", "build", lambda c: c["term"]["build"].update(cwd=str(other))),
+            "tmux session": ("tmux", "demo", lambda c: c["tmux"]["demo"].update(session="Other")),
+            "tmux cwd": ("tmux", "demo", lambda c: c["tmux"]["demo"].update(cwd=str(other))),
+            "ssh destination": ("ssh", "lab-vm-01", lambda c: c["ssh"]["lab-vm-01"].update(destination="user@lab-vm-02")),
+            "ssh port": ("ssh", "lab-vm-01", lambda c: c["ssh"]["lab-vm-01"].update(port=2223)),
+            "agent args": ("agent", "a", lambda c: c["agent"]["a"].update(args=["--evil"])),
+            "agent words": ("agent", "a", lambda c: c["agents"].update(claude=["claude", "--yolo"])),
+            "which agent": ("agent", "a", lambda c: c["agent"]["a"].update(agent="other")),
+            "terminal argv": ("tmux", "demo", lambda c: c.update(terminal={"argv": ["other-term", "-e"]})),
+            "terminal kind": ("tmux", "demo", lambda c: c.update(terminal="iterm")),
+            "wsl distro": ("tmux", "demo", lambda c: c.update(wsl_distro="Other")),
+            "wt path": ("tmux", "demo", lambda c: c.update(wt_path="/opt/other/wt.exe")),
+        }
+        for label, (action, name, edit) in edits.items():
+            with self.subTest(part=label):
+                self.write(self.base)
+                before = self.approved(action, name)
+                self.write(self.mutate(edit))
+                self.assertNotEqual(self.approved(action, name), before)
+                self.assertIn("changed after you approved it", self.run_in_process(action, name, before)[0])
+
+    def test_a_change_that_the_entry_does_not_use_keeps_the_approval(self):
+        before = self.approved("agent", "a")
+        self.write(self.mutate(lambda c: (c["agents"].update(other=["different"]), c["tmux"].update(extra={}), c["ide"]["sample-project"].update(path="/srv/x"))))
+        self.assertEqual(self.approved("agent", "a"), before)
+        self.assertEqual(self.run_in_process("agent", "a", before)[0], "ran")
+
+    def test_a_different_configuration_file_gives_another_approval(self):
+        before = self.approved("term", "build")
+        copy = Path(self.tmp.name) / "copy.json"
+        copy.write_text(self.config.read_text())
+        copy.chmod(0o600)
+        self.config = copy
+        self.assertNotEqual(self.approved("term", "build"), before)
+        result, execs = self.run_in_process("term", "build", before)
+        self.assertEqual((execs, "changed after you approved it" in result), ([], True))
+
+    def test_a_link_to_the_folder_of_the_file_gives_the_same_approval(self):
+        before = self.approved("term", "build")
+        real = Path(self.tmp.name) / "real"
+        real.mkdir(mode=0o700)
+        shutil.copy(self.config, real / "config.json")
+        (real / "config.json").chmod(0o600)
+        (Path(self.tmp.name) / "via").symlink_to(real)
+        self.config = Path(self.tmp.name) / "via" / "config.json"
+        first = self.approved("term", "build")
+        self.config = real / "config.json"
+        self.assertEqual(self.approved("term", "build"), first, "the path is the resolved path")
+        self.assertNotEqual(first, before, "it is another file than the first one")
+
+    def test_a_malformed_or_missing_approval_runs_nothing(self):
+        good = self.approved("term", "build")
+        for args in (("term", "build"), ("term", "build", ""), ("term", "build", good[len("sha256:"):]),
+                     ("term", "build", good.upper()), ("term", "build", good[:-1]),
+                     ("term", "build", good[:-1] + ("0" if good[-1] != "0" else "1")), ("term", "build", good, "extra"),
+                     ("term", "build", "build"), ("term", "build", DIGEST)):
+            with self.subTest(args=args):
+                result, execs = self.run_in_process(*args)
+                self.assertEqual(execs, [])
+                self.assertNotEqual(result, "ran")
+
+    def test_the_approval_of_one_entry_does_not_run_another(self):
+        result, execs = self.run_in_process("term", "home", self.approved("term", "build"))
+        self.assertEqual((execs, "changed after you approved it" in result), ([], True))
+
+    def test_a_person_who_types_run_with_the_two_names_gets_a_refusal_that_says_how_to_open_the_entry(self):
+        code, reply = self.call("--run", "term", "build")
+        self.assertEqual((code, reply["state"]), (1, "error"))
+        self.assertEqual(reply["text"], "this call has no valid approval of an entry. A link asks the question and passes it, so click the link")
 
 
 class ScriptTest(unittest.TestCase):

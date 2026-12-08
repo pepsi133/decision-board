@@ -486,8 +486,22 @@ to add arguments
 On Windows, `%NAME%` in a link is replaced by the value of that environment variable before the
 helper reads the link, and a value with a space adds arguments too.
 The helper refuses every call with a link that has more than one argument. An added argument comes after the
-URL, so an option is never the first argument. `--run` takes two names and looks both up in your
-configuration. `--check`, `--report` and `--test-link` start nothing.
+URL, so an option is never the first argument. `--run` takes two names and an approval, and it looks
+both names up in your configuration. `--check`, `--report` and `--test-link` start nothing.
+
+The terminal tab runs the helper a second time, and that call reads the configuration again. To make
+sure that it runs the entry that you confirmed, the first call passes an approval as the third word
+of `--run`: `sha256:` and 64 hex digits, a hash of the command words that the entry resolves to, its
+folder, the entry, the agent that it pulls in, the terminal values (`terminal`, `wsl_distro`,
+`wt_path`) and the resolved path of the configuration file. The second call computes the hash from
+its own read of the configuration and starts nothing when it differs, when the word is missing, or
+when it is not in that form. The tab then shows the error, and you click the link again. A change to
+an entry that the link does not use does not matter.
+
+A call of `--run` that you type has no approval, so it is refused. There is no manual form: the
+question window comes before the first call only, and a form that skips it would be a way past the
+window. A terminal that you already have needs no helper to run a command, and a link opens the
+entry.
 
 ### Known limits
 
@@ -505,6 +519,11 @@ configuration. `--check`, `--report` and `--test-link` start nothing.
   The helper cannot prevent this.
 - An `ssh`, `agent` or `ide` entry starts a program of your own configuration. The helper checks
   the form of each value. It cannot check what that program does.
+- The approval is a hash and not a secret. It proves that the second call reads the same entry as
+  the first one. It does not prove that you clicked OK: a program that runs as you can compute it
+  and call `--run`, as it could call `--run` before the approval existed. The window stops a link,
+  not a program that already runs commands as you. The approval does not cover `SHELL`, which each
+  call reads from its own environment.
 - Each user account on a computer needs its own install and its own configuration.
 - The ACL check reads POSIX ACLs and the NFSv4 attribute on Linux and the ACL of `ls -le` on macOS.
   It does not read an ACL that a Windows mount keeps. It checks the file and
