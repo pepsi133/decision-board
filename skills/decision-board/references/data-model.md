@@ -39,7 +39,7 @@ people) in the user file, outside every repository. Each layer is optional, but 
 | `agent` | The name on the Send button and in the note box | `Claude` |
 | `tabs` | A list of `{id, label, match, rest}` | the All tab only |
 | `priorities` | A list of `{id, label}` in sort order. The first three get the red, amber and grey tag | `now`, `soon`, `later` |
-| `link_hosts` | The hosts card `links` may point to by `https:`. A card needs no link | none |
+| `link_hosts` | The hosts card `links` and the links in a reference guide may point to by `https:`. A card needs no link | none |
 | `tags` | A list of `{id, label}` that cards name in `tags` | `alert`, `incident` |
 | `groups` | The sections of a tab, in order: a list of `{id, label, match}`. A card goes to the first group whose `match` fits ("Groups and sort" below) | the six groups below |
 | `sort` | The order inside a group: keys of `priority`, `due`, `first_asked`, `created`, `updated`, `title`, `id`; `-` in front reverses one. Missing values go last | `["priority", "due", "created", "id"]` |

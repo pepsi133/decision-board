@@ -234,7 +234,7 @@ ok("without valid links, tags or a first ask the boxes are empty and hidden", ()
   P.applyConfig({ tz: "UTC" });
 });
 ok("sanitizeRef: no script, no on* attribute, no javascript: href, no url() of an unlisted host", () => {
-  P.applyConfig({ tz: "UTC", domains: ["docs.example.com"] });
+  P.applyConfig({ tz: "UTC", domains: ["docs.example.com"], link_hosts: ["docs.example.com"] });
   const out = P.sanitizeRef('<p onclick="alert(1)" class="k">hi<script>alert(1)</script></p><a href="javascript:alert(1)">x</a><a href="https://docs.example.com/a">y</a>' +
     '<svg><rect fill="url(https://evil.invalid/a)" stroke="url(#g)"/><rect fill="url(https://docs.example.com/p.svg)"/></svg>' +
     '<span style="color: red; background-color: url(https://evil.invalid/x)" onmouseover="x()">s</span>');
@@ -245,6 +245,25 @@ ok("sanitizeRef: no script, no on* attribute, no javascript: href, no url() of a
   assert.deepEqual(r.map((x) => [x.getAttribute("fill"), x.getAttribute("stroke")]), [[null, "url(#ref-g)"], ["url(https://docs.example.com/p.svg)", null]]);
   assert.deepEqual([s.getAttribute("style"), s.getAttribute("onmouseover")], ["color: red", null]);
   P.applyConfig({ tz: "UTC" });
+});
+ok("sanitizeRef: a link of <a> is kept on a link_hosts host or as a # target; any other link loses its href and keeps its text", () => {
+  P.applyConfig({ tz: "UTC", link_hosts: ["docs.example.com"] });
+  const out = P.sanitizeRef('<a href="https://docs.example.com/a?x=1">ok</a><a href="https://sub.docs.example.com:8443/b">sub</a><a href="https://evil.invalid/">other</a>' +
+    '<a href="http://docs.example.com/">plain</a><a href="/rel">rel</a><a href="rel.html">rel2</a><a href="//docs.example.com/x">proto</a><a href="#sec">frag</a>' +
+    '<a href="https://u:p@docs.example.com/">cred</a><a href="java\tscript:alert(1)">js</a><a>none</a>');
+  const a = find(out, "a");
+  assert.deepEqual(a.map((x) => [x.textContent, x.getAttribute("href")]), [["ok", "https://docs.example.com/a?x=1"], ["sub", "https://sub.docs.example.com:8443/b"], ["other", null],
+    ["plain", null], ["rel", null], ["rel2", null], ["proto", null], ["frag", "#ref-sec"], ["cred", null], ["js", null], ["none", null]]);
+  P.applyConfig({ tz: "UTC" });
+  const none = find(P.sanitizeRef('<a href="https://docs.example.com/a">x</a>'), "a")[0];
+  assert.equal(none.getAttribute("href"), null, "no link_hosts: no outside link, even when domains lists the host");
+  assert.equal(P.guideLinkProblem("#x"), "");
+  assert.match(P.guideLinkProblem("https://docs.example.com\\evil"), /backslash/);
+  P.applyConfig({ tz: "UTC", link_hosts: ["docs.example.com"] });
+  const norm = find(P.sanitizeRef('<a href=" ht\ttps://DOCS.example.com/z ">n</a>'), "a")[0];
+  assert.equal(norm.getAttribute("href"), "https://docs.example.com/z", "an accepted link is rewritten to its parsed href");
+  P.applyConfig({ tz: "UTC" });
+  assert.match(P.guideLinkProblem("/rel"), /not a URL/);
 });
 ok("HTML reaches the page only at the known places, each through fmtText", () => {
   const src = fs.readFileSync(pageFile, "utf8"), js = src.slice(src.indexOf("<script>"));

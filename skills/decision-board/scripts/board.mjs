@@ -1617,6 +1617,27 @@ function parseGuide(text) {
   end();
   return { title, secs };
 }
+// The links of a reference guide that the page would drop: the href of an <a> must be a # target or follow the rule of a
+// card link (P.guideLinkProblem). The page drops such a link and keeps its text, so the guide is refused here.
+function refLinkProblems(doc) {
+  const out = [];
+  const dec = (v) => v.replace(/&#x([0-9a-f]+);?|&#(\d+);?|&(amp|lt|gt|quot|apos);/gi, (m, h, d, n) => {
+    if (n) return { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[n.toLowerCase()];
+    const c = h ? parseInt(h, 16) : parseInt(d, 10);
+    return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : "";
+  });
+  // One tag: a name, then attributes that / or white space separate; a quoted value may hold ">" and may be followed at once by the next name.
+  const attrs = /[\s/]*([^\s/>=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*)))?/gy;
+  for (const s of doc.sections) for (const m of String(s.body).matchAll(/<a(?=[\s/>])/gi)) {
+    attrs.lastIndex = m.index + 2;
+    for (let t; attrs.lastIndex < s.body.length && s.body[attrs.lastIndex] !== ">" && (t = attrs.exec(s.body)); ) {
+      if (!/(^|:)href$/i.test(t[1])) continue;
+      const v = dec(t[2] ?? t[3] ?? t[4] ?? ""), why = P.guideLinkProblem(v);
+      if (why) out.push(`section ${s.id}: link ${q(v.slice(0, 80))}: ${why}. The page drops the link and shows its text; use a # target or an https: host of link_hosts`);
+    }
+  }
+  return out;
+}
 // The guide document of a Markdown text: a section keeps its updated time while its title and body stay the same.
 function guideDoc(id, kind, text, old, item, t) {
   const g = parseGuide(text), prev = new Map((old ? old.sections : []).map((s) => [s.id, s]));
@@ -1628,6 +1649,7 @@ function guideDoc(id, kind, text, old, item, t) {
     created: (old && old.created) || t, updated: t };
   if (item) doc.item = item;
   const errs = P.problems("guide", doc);
+  if (kind === "reference") errs.push(...refLinkProblems(doc));
   if (JSON.stringify(doc).length > S.max.g) errs.push("the guide is longer than " + S.max.g + " characters");
   return { doc, errs };
 }

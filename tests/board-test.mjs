@@ -1258,6 +1258,28 @@ ok("guide: the version comes from the state, else from the dump; only changed se
   const secs = JSON.parse(fs.readFileSync(writesOf(dumped(b, "guide", md3, "--id", "intl").lines)[0][0].file_path, "utf8")).sections.map((x) => x.id);
   assert.ok(secs[0] === "bersicht" && /^h[0-9a-z]+$/.test(secs[1]) && secs[1] !== secs[2] && secs[3] === secs[1] + "-2", secs.join());
 });
+ok("guide: a reference guide link that the page would drop is refused at write time", () => {
+  const b = fresh();
+  cfgOf(b, (c) => { c.link_hosts = ["docs.example.com"]; });
+  const md = path.join(tmp, "ref-links.md"), body = (h) => `# Site\n## Links\n<p><a href="${h}">x</a></p>\n`;
+  const run = (h) => { fs.writeFileSync(md, body(h)); return dumped(b, "guide", md, "--id", "site", "--kind", "reference"); };
+  for (const h of ["https://docs.example.com/a?x=1&amp;y=2", "#top", "https://sub.docs.example.com/b"]) assert.equal(run(h).code, 0, h);
+  for (const h of ["https://evil.invalid/", "http://docs.example.com/", "/rel", "rel.html", "//docs.example.com/x", "https://docs.example.com\\evil"]) {
+    const r = run(h);
+    assert.equal(r.code, 1, h);
+    assert.match(r.lines.join("\n"), /guide site: section links: link .*The page drops the link and shows its text/, h);
+  }
+  fs.writeFileSync(md, "# Site\n## Links\n<a class='k' href='/x'>x</a> <a href=/y>y</a>\n");
+  assert.equal(dumped(b, "guide", md, "--id", "site", "--kind", "reference").lines.filter((l) => l.startsWith("guide site: section links: link")).length, 2, "single quotes and no quotes are read");
+  for (const h of ['<a/href="/x">x</a>', '<a title=">" href="/x">x</a>', '<a id="x"href="/x">x</a>', '<a href="&#47;x">x</a>', '<a href=&#x2F;x>x</a>']) {
+    fs.writeFileSync(md, "# Site\n## Links\n" + h + "\n");
+    assert.equal(dumped(b, "guide", md, "--id", "site", "--kind", "reference").code, 1, h);
+  }
+  fs.writeFileSync(md, '# Site\n## Links\n<a href="&#35;top">x</a> <a title=">" href="#y">y</a>\n');
+  assert.equal(dumped(b, "guide", md, "--id", "site", "--kind", "reference").code, 0, "an entity that decodes to a # target is kept");
+  fs.writeFileSync(md, "# Site\n## Links\nsee [x](/x) <a href=\"/z\">z</a>\n");
+  assert.equal(dumped(b, "guide", md, "--id", "site2").code, 0, "a text guide is not scanned for HTML");
+});
 ok("purge: copies first (':' encoded in file names), deletes responses and handled batches, keeps the newest and unhandled batches; cards stay in the state until adopt sees them gone", () => {
   const b = fresh();
   putDoc(b, "batches", "b20260101T000000+0000-zzzz", batch("b20260101T000000+0000-zzzz", "2026-01-01T00:00:00+00:00", { "old-dns": { answer: "No", note: "", rev: 1 } }, { status: "handled" }), 2);

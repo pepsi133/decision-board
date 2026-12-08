@@ -793,6 +793,14 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     if (!hostOk(host, cfg.link_hosts)) return "host " + JSON.stringify(host) + " is not on link_hosts";
     return "";
   }
+  // Why a link of an <a> in a reference guide is not valid, or "" when it is: a # target stays, and any other
+  // target follows the rule of a card link. A relative target and an http: target are refused.
+  function guideLinkProblem(v) {
+    var s = typeof v === "string" ? v.trim() : "";
+    if (s.charAt(0) === "#") return "";
+    if (s.indexOf("\\") >= 0) return "has a backslash";
+    return linkProblem(s);
+  }
   // The links a card shows: the valid ones, at most SCHEMA.max.links. The text is the label, or the host.
   function validLinks(it) {
     var out = [];
@@ -1473,12 +1481,6 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       return CSS_PROPS[p] && plain ? p + ": " + u.value : "";
     }).filter(Boolean).join("; ");
   }
-  // A link on <a> is kept for https:, http:, a fragment or a relative target. Not "//host", which
-  // leaves the page. Control characters and spaces cannot hide a scheme.
-  function okUrl(v) {
-    var s = String(v).replace(/[\u0000- \u007f-\u009f]/g, ""), m = /^([a-z][a-z0-9+.\-]*):/i.exec(s);
-    return s !== "" && s.indexOf("//") !== 0 && (!m || /^https?$/i.test(m[1]));
-  }
   function sanitizeRef(src) {
     var doc = new DOMParser().parseFromString("<!doctype html><html><body>" + (typeof src === "string" ? src : ""), "text/html");
     function clean(node) {
@@ -1494,10 +1496,11 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
           var fns = name === "transform" || name === "gradienttransform" ? /\b(rgba?|hsla?|matrix|translate|scale|rotate|skewx|skewy)\(/gi : /\b(rgba?|hsla?)\(/gi;
           var fnOk = !!u && (TEXT_ATTRS[name] || u.rest.replace(fns, "").indexOf("(") < 0);
           var keep = !!REF_ATTRS[name] && v.indexOf("\\") < 0 && (name === "style" || link || fnOk);
-          if (keep && link) keep = tag === "a" ? okUrl(v) : frag || listedUrl(v.trim());
+          if (keep && link) keep = frag || (tag === "a" ? !guideLinkProblem(v) : listedUrl(v.trim()));
           if (!keep) { n.removeAttribute(a.name); return; }
           if (name === "id") n.setAttribute(a.name, "ref-" + v.trim());
           else if (link && frag) n.setAttribute(a.name, "#ref-" + v.trim().slice(1));
+          else if (link && tag === "a") n.setAttribute(a.name, new URL(v.trim()).href);
           else if (name === "style") { var cs = cleanStyle(v); if (cs) n.setAttribute(a.name, cs); else n.removeAttribute(a.name); }
           else if (u && u.value !== v) n.setAttribute(a.name, u.value);
         });

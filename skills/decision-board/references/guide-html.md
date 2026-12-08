@@ -19,6 +19,8 @@ The page keeps only this allowlist and drops the rest:
   `text-align`, `text-decoration`, `vertical-align`, `white-space`, `line-height`, `fill`,
   `stroke`, `stroke-width` and `display`, with plain values: no quotes, and no function except
   `rgb()`, `rgba()`, `hsl()`, `hsla()`.
-- Links: `href` on `a` only, for `https:`, `http:`, `#` and relative targets, never `//host`.
-  Elsewhere, such as on `use`, only a `#` target or a host on `domains`. Ids get the prefix `ref-`.
+- Links: `href` on `a` only, for a `#` target or an `https:` host on the config list `link_hosts`, the
+  list that card links use. A relative target, an `http:` target, `//host` and any other host lose the
+  link and the page shows its text; `guide` scans the `a` tags and refuses a guide with such a link, naming it; the page stays the authority, and a link with a backslash is refused too. Elsewhere, such as
+  on `use`, only a `#` target or a host on `domains`. Ids get the prefix `ref-`.
 - A wide table scrolls in its own box. Use colours that read on light and dark, or `currentColor`.
