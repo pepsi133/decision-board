@@ -1583,7 +1583,9 @@ class LimitTest(Case):
 
         def count(fd, size):
             data = read(fd, size)
-            sizes.append(len(data))
+            # Only the bytes of the file count. On macOS the ACL check reads the output of ls from a pipe through the same os.read.
+            if stat_is_regular(real(fd)):
+                sizes.append(len(data))
             return data
 
         with mock.patch.object(helper.os, "fstat", small), mock.patch.object(helper.os, "read", count):
@@ -2490,7 +2492,8 @@ class AclTest(Case):
 
     def linux(self, present, folder=False):
         helper = module()
-        with mock.patch.object(helper.os, "getxattr", self.getxattr(present)):
+        # create=True: macOS has no os.getxattr, and this reader is tested with the function that the test supplies.
+        with mock.patch.object(helper.os, "getxattr", self.getxattr(present), create=True):
             return helper.linux_acl(7, "/p", folder)
 
     def test_linux_reads_the_access_attribute_of_a_file_and_both_attributes_of_a_folder(self):
@@ -2526,13 +2529,15 @@ class AclTest(Case):
         def reader(fd, path, is_folder):
             seen.append((path, is_folder))
             return (is_folder and wanted == "folder") or (not is_folder and wanted == "file")
-        for wanted, path in (("file", self.config), ("folder", self.config.parent)):
-            with self.subTest(wanted=wanted):
-                data, why = self.read(helper, reader)
-                self.assertIsNone(data)
-                self.assertIn("has an access control list", why)
-                self.assertIn("setfacl -b %s" % shlex.quote(str(path)), why)
-                self.assertTrue(why.startswith("the %s " % wanted))
+        for platform, remedy in (("linux", "setfacl -b"), ("darwin", "chmod -N")):
+            for wanted, path in (("file", self.config), ("folder", self.config.parent)):
+                with self.subTest(platform=platform, wanted=wanted), \
+                        mock.patch.object(helper, "sys", types.SimpleNamespace(platform=platform)):
+                    data, why = self.read(helper, reader)
+                    self.assertIsNone(data)
+                    self.assertIn("has an access control list", why)
+                    self.assertIn("%s %s" % (remedy, shlex.quote(str(path))), why)
+                    self.assertTrue(why.startswith("the %s " % wanted))
         self.assertEqual(seen[0], (str(self.config.parent), True), "the folder is read first")
         self.assertIn((str(self.config), False), seen)
 
