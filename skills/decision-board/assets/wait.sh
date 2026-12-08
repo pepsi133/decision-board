@@ -12,7 +12,8 @@ if [ "${#cap}" -gt 9 ] || [ -z "$cap" ]; then echo "wait.sh: BOARD_WAIT_CAP must
 s=$((10#${s:-0})); cap=$((10#$cap))
 if [ "$s" -gt "$cap" ]; then
   me="$(cd "$(dirname -- "$0")" && pwd)/$(basename -- "$0")"   # absolute: the command works from any folder
-  q="'${me//\'/\'\\\'\'}'"   # the path in single quotes, each ' written as '\'': no shell expands it
+  sq="'"; esc="'\\''"   # a quote, and the text that stands for it: close, escaped quote, reopen
+  q="$sq${me//$sq/$esc}$sq"   # the path in single quotes, each ' written as '\'': no shell expands it
   sleep "$cap"; echo "wait paused: run bash $q $((s - cap)) again"
 else
   sleep "$s"; echo "wait ended"
