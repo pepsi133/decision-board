@@ -1443,6 +1443,20 @@ class LimitTest(Case):
         self.write(CONFIG)
         self.assertEqual(self.config_error(helper), "")
 
+    def test_a_key_that_is_twice_in_an_object_is_refused_at_load(self):
+        helper = module()
+        for body, key in (('{"term": {"home": {}, "home": {"cwd": "/srv/work"}}}', "home"),
+                          ('{"term": {"home": {"cwd": "/srv/a", "cwd": "/srv/b"}}}', "cwd"),
+                          ('{"terminal": {"argv": ["t"]}, "terminal": "iterm"}', "terminal"),
+                          ('{"agents": {"a\\u0001b": ["x"], "a\\u0001b": ["y"]}}', "a?b")):
+            with self.subTest(body=body):
+                self.write(body)
+                self.assertEqual(self.config_error(helper), 'configuration: the key "%s" is in the file twice. Remove one of them' % key)
+        self.write('{"term": {"home": {}, "home": {}}}')
+        self.assertEqual(self.call("--check")[0], 1, "--check reports it too")
+        self.write('{"term": {"home": {"cwd": "/srv/a"}, "work": {"cwd": "/srv/a"}}, "tmux": {"home": {}}}')
+        self.assertEqual(self.config_error(helper), "", "the same key in different objects is fine")
+
     def test_a_start_that_python_refuses_is_a_failure_with_a_reason(self):
         helper = module()
         with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_DRY_RUN": "0"}):
@@ -1549,7 +1563,7 @@ class LimitTest(Case):
         copy.mkdir(mode=0o700)
         shutil.copy(HELPER, copy / "board_launcher.py")
         saved = copy / "install.json"
-        for text, want in ((self.DEEP, "the file is not a JSON object"), (" " * (256 * 1024 + 1), "the file is larger than 256 KB")):
+        for text, want in ((self.DEEP, "the file is not a JSON object"), ('{"wt_path": "/a", "wt_path": "/b"}', 'the key "wt_path" is in the file twice'), (" " * (256 * 1024 + 1), "the file is larger than 256 KB")):
             with self.subTest(want=want):
                 saved.write_text(text)
                 saved.chmod(0o600)

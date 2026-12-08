@@ -78,6 +78,9 @@ resolved path. It opens the file one time and takes the owner, the mode and the 
 one open file. The same rules apply to `install.json`, the file that the Windows install script
 saves beside the helper.
 
+The helper refuses a file in which an object has the same key twice, for example two entries of the same name,
+and the error names the key. The last key would win otherwise, and a person who reads the file would see the first.
+
 ```json
 {
   "term": {

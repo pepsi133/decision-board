@@ -307,6 +307,20 @@ def read_safe(path):
         os.close(fd)
 
 
+class DuplicateKey(ValueError):
+    pass
+
+
+def no_duplicates(pairs):
+    """The hook of json.loads that refuses an object with the same key twice. The last key would win otherwise."""
+    found = {}
+    for key, value in pairs:
+        if key in found:
+            raise DuplicateKey(key)
+        found[key] = value
+    return found
+
+
 def saved_install():
     """The file that the install script saved beside the helper: (object, ""), or (None, why it is not used).
 
@@ -319,7 +333,9 @@ def saved_install():
     if why:
         return None, "the file does not exist" if why is MISSING else why
     try:
-        found = json.loads(data.decode("utf-8"))
+        found = json.loads(data.decode("utf-8"), object_pairs_hook=no_duplicates)
+    except DuplicateKey as why:
+        return None, "the key %s is in the file twice" % json.dumps(plain(why.args[0], 80))
     except (ValueError, RecursionError, MemoryError):
         found = None
     return (found, "") if isinstance(found, dict) else (None, "the file is not a JSON object")
@@ -419,7 +435,9 @@ def load_config():
         body = data.decode("utf-8")
         if too_deep(body):
             raise Failed("configuration: " + DEEP)
-        raw = json.loads(body)
+        raw = json.loads(body, object_pairs_hook=no_duplicates)
+    except DuplicateKey as why:
+        raise Failed("configuration: the key %s is in the file twice. Remove one of them" % json.dumps(plain(why.args[0], 80)))
     except ValueError:
         raise Failed("configuration: the file is not valid JSON")
     except (RecursionError, MemoryError):
