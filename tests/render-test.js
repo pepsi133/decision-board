@@ -340,6 +340,11 @@ ok("draft: the box shows the field as text, and Copy passes the stored field to 
   assert.deepEqual(copied, [s]);
   assert.equal(copied[0].length, s.length);
   assert.deepEqual(htmlWrites, []);
+  c.it = P.coerce("item", { id: "a", draft: s, source_key: "k-1" });
+  P.renderDraft(c, c.it);
+  assert.equal(c.dlabel.textContent, "Draft (from a source: check it before you use it)", "a draft of a source item is marked");
+  c.dcopy.listeners.click();
+  assert.equal(copied[copied.length - 1], s, "the mark does not change what Copy passes");
   P.renderDraft(c, P.coerce("item", { id: "a" }));
   assert.equal(c.draft.hidden, true);
   assert.equal(c.dpre.textContent, "");

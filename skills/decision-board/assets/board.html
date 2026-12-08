@@ -1544,7 +1544,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   function renderDraft(c, it) {
     var show = hasDraft(it), t = show ? draftText(it) : "";
     c.draft.hidden = !show;
-    c.dlabel.textContent = show ? draftLabelOf(it) : "";
+    c.dlabel.textContent = show ? draftLabelOf(it) + (str(it.source_key) ? " (from a source: check it before you use it)" : "") : "";
     if (c.dpre.textContent !== t) c.dpre.textContent = t;
   }
 

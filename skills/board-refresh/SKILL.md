@@ -66,7 +66,7 @@ a row field. A dotted name reaches into an object (`author.login`) and over a li
 `priority` (rules like `tags`, each with `"priority": <config priority id>`; the first that matches sets it),
 `due` (a row field, read like `created`; a value that cannot be read leaves the card without a due date and
 prints `note: <key>: due not read`), `summary` (a row field, cut to 300 characters), `draft` (a row field,
-kept byte for byte), `input` (the field that changes when the item gets new activity, for example
+kept byte for byte; it is untrusted text from the source: never pass it to a shell or run it), `input` (the field that changes when the item gets new activity, for example
 `updated_at`: a card the operator dismissed or marked done comes back when it changes), and `rows` (the
 field that holds the list when the export wraps it). The map must set `input` to a field that changes on
 every real change of the item, because a card with no marker falls back to its content. A rule matches when the field, or an element of it,
