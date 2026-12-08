@@ -5,8 +5,10 @@
 set -euo pipefail
 dest="${XDG_DATA_HOME:-$HOME/.local/share}/board-launcher"
 key='HKCU\Software\Classes\board-launcher'
-reg="$(command -v reg.exe 2>/dev/null || echo /mnt/c/Windows/System32/reg.exe)"
-[ -x "$reg" ] || { echo "uninstall-windows: reg.exe not found. Run this inside WSL." >&2; exit 1; }
+reg=/mnt/c/Windows/System32/reg.exe
+[ -x "$reg" ] || reg="$(command -v reg.exe 2>/dev/null || true)"
+case "$reg" in /*) ;; *) reg="" ;; esac
+[ -n "$reg" ] && [ -x "$reg" ] || { echo "uninstall-windows: reg.exe not found. Run this inside WSL." >&2; exit 1; }
 if "$reg" query "$key" >/dev/null 2>&1; then
   "$reg" delete "$key" /f >/dev/null
   echo "Removed the registry key $key"

@@ -330,11 +330,27 @@ def installed():
     return saved_install()[0] or {}
 
 
-def windows_program(name, key):
+# The programs that show the question window. They come from a fixed system path, never from PATH: a program of the
+# same name in an earlier PATH folder could answer each question with OK.
+POWERSHELL_FIXED = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+OSASCRIPT = "/usr/bin/osascript"
+
+
+def saved_program(name, key):
+    """The absolute path that the install script saved for a program, or None. A relative path is not used."""
     found = installed().get(key)
-    if isinstance(found, str) and os.path.basename(found) == name and os.path.lexists(found):
+    if isinstance(found, str) and os.path.isabs(found) and os.path.basename(found) == name and os.path.lexists(found):
         return found
-    return shutil.which(name)
+    return None
+
+
+def windows_program(name, key):
+    return saved_program(name, key) or shutil.which(name)
+
+
+def powershell_path():
+    """The program that shows the question window on Windows: the saved absolute path, else the fixed system path."""
+    return saved_program("powershell.exe", "powershell") or (POWERSHELL_FIXED if os.path.lexists(POWERSHELL_FIXED) else None)
 
 
 def is_wsl():
@@ -847,7 +863,7 @@ def dialog(message, ask):
     """
     env = dict(os.environ)
     if is_wsl():
-        powershell = windows_program("powershell.exe", "powershell")
+        powershell = powershell_path()
         if not powershell:
             return None
         argv = [powershell, "-NoProfile", "-NonInteractive", "-Command", ASK_POWERSHELL if ask else NOTE_POWERSHELL]
@@ -855,7 +871,7 @@ def dialog(message, ask):
         env["BOARD_LAUNCHER_NOTE"] = message
         env["WSLENV"] = ":".join(filter(None, [env.get("WSLENV"), "BOARD_LAUNCHER_NOTE"]))
     elif sys.platform == "darwin":
-        argv = ["osascript", "-e", ASK_SCRIPT if ask else NOTE_SCRIPT, message]
+        argv = [OSASCRIPT, "-e", ASK_SCRIPT if ask else NOTE_SCRIPT, message]
     else:
         return None
     try:

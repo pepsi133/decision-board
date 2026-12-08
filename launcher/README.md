@@ -207,7 +207,7 @@ The helper reads these variables:
 | `XDG_STATE_HOME` | The state folder is `$XDG_STATE_HOME/board-launcher`. |
 | `HOME` | Your home folder: the default place of both folders, the value of `~` in an entry, and the last folder of the check of the configuration. |
 | `SHELL` | The shell that runs the command of a tab. See the rule above. |
-| `PATH` | Where the helper finds the terminal program, the program of an entry and the program that shows a window. |
+| `PATH` | Where the helper finds the terminal program and the program of an entry. The program that shows the question window never comes from `PATH`. |
 | `BOARD_LAUNCHER_DRY_RUN` | The value `1` makes a dry run: the helper prints the command and starts nothing. |
 | `WSL_DISTRO_NAME` | On Windows, the distribution for the tab when the configuration has no `wsl_distro`. |
 | `WSLENV` | On Windows, the helper adds one name to it for the program that shows a window. |
@@ -292,7 +292,10 @@ way, and the helper starts itself the same way inside the tab.
 
 The install script copies the helper to `~/.local/share/board-launcher/` and saves the full paths of `wt.exe` and
 `powershell.exe` beside it, because the folder of `wt.exe` is not on `PATH` when Windows starts the
-helper. If you have no
+helper. The install script takes `reg.exe`, `wsl.exe`, `conhost.exe`, `cmd.exe` and `powershell.exe` from
+`C:\Windows\System32` first, and a program from `PATH` only as an absolute path. The helper uses a saved path
+only when it is absolute. When no path was saved, the question window uses
+`/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe` on Windows and `/usr/bin/osascript` on macOS. If you have no
 configuration file, it creates one from `helper/config.example.json`. Install again after the
 helper changes.
 

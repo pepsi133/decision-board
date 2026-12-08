@@ -36,7 +36,15 @@ put() {
   rm -f "$tmp"
   fail "cannot write $target"
 }
-find_exe() { command -v "$1" 2>/dev/null || { [ -x "/mnt/c/Windows/System32/$1" ] && echo "/mnt/c/Windows/System32/$1"; } || fail "$1 not found. Run this inside WSL."; }
+# A system program comes from the Windows folder first. A program from PATH counts only as an absolute path,
+# so a folder in PATH, and a relative entry such as ".", never puts a program of its own into the registry command.
+find_exe() {
+  local path
+  for path in "/mnt/c/Windows/System32/$1" "$(command -v "$1" 2>/dev/null || true)"; do
+    case "$path" in /*) if [ -f "$path" ] && [ -x "$path" ]; then echo "$path"; return 0; fi ;; esac
+  done
+  fail "$1 not found as an absolute path. Run this inside WSL."
+}
 
 reg="$(find_exe reg.exe)"
 wsl_win="$(wslpath -w "$(find_exe wsl.exe)")"
@@ -59,8 +67,9 @@ local_app="$(cd /mnt/c 2>/dev/null && "$(find_exe cmd.exe)" /c 'echo %LOCALAPPDA
 wt=""
 [ -n "$local_app" ] && wt="$(wslpath -u "$local_app")/Microsoft/WindowsApps/wt.exe"
 [ -n "$wt" ] && [ -e "$wt" ] || wt="$(command -v wt.exe 2>/dev/null || true)"
+case "$wt" in /*) ;; *) wt="" ;; esac
 [ -n "$wt" ] || fail "Windows Terminal (wt.exe) was not found. Install Windows Terminal, then run this script again."
-powershell="$(find_exe WindowsPowerShell/v1.0/powershell.exe 2>/dev/null || command -v powershell.exe 2>/dev/null || true)"
+powershell="$(find_exe WindowsPowerShell/v1.0/powershell.exe 2>/dev/null || true)"
 case "$wt$powershell" in *[\"\\]*) fail "a Windows path has a quote or a backslash: $wt $powershell" ;; esac
 
 # -I is the isolated mode of Python: no module comes from the folder of the helper or from PYTHONPATH.

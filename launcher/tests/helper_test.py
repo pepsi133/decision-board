@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -1764,7 +1765,7 @@ class ConfirmTest(Case):
             with self.subTest(status=status):
                 fake = self.program("powershell.exe", "exit %d" % status)
                 with mock.patch.object(helper, "is_wsl", lambda: True), \
-                        mock.patch.object(helper, "windows_program", lambda name, key: fake):
+                        mock.patch.object(helper, "powershell_path", lambda: fake):
                     self.assertEqual(helper.dialog("text", True), want)
 
     def test_the_windows_window_gets_fixed_words_and_the_text_through_the_environment(self):
@@ -1780,7 +1781,7 @@ class ConfirmTest(Case):
         for ask, script in ((True, helper.ASK_POWERSHELL), (False, helper.NOTE_POWERSHELL)):
             with self.subTest(ask=ask):
                 with mock.patch.object(helper, "is_wsl", lambda: True), \
-                        mock.patch.object(helper, "windows_program", lambda name, key: fake):
+                        mock.patch.object(helper, "powershell_path", lambda: fake):
                     self.assertEqual(helper.dialog(text, ask), "ok")
                 self.assertEqual(seen.read_text().splitlines(), ["-NoProfile", "-NonInteractive", "-Command", script])
                 self.assertNotIn("quoted", seen.read_text(), "the text is in no word of the command line")
@@ -1790,10 +1791,10 @@ class ConfirmTest(Case):
     def test_a_window_program_that_does_not_start_is_never_a_yes(self):
         helper = module()
         with mock.patch.object(helper, "is_wsl", lambda: True), \
-                mock.patch.object(helper, "windows_program", lambda name, key: self.tmp.name + "/absent/powershell.exe"):
+                mock.patch.object(helper, "powershell_path", lambda: self.tmp.name + "/absent/powershell.exe"):
             self.assertIsNone(helper.dialog("text", True))
         with mock.patch.object(helper, "is_wsl", lambda: True), \
-                mock.patch.object(helper, "windows_program", lambda name, key: None):
+                mock.patch.object(helper, "powershell_path", lambda: None):
             self.assertIsNone(helper.dialog("text", True))
 
     def test_on_macos_only_the_button_ok_is_a_yes_and_only_a_gave_up_is_the_end_of_the_wait(self):
@@ -1802,11 +1803,50 @@ class ConfirmTest(Case):
         self.assertIn('if gave up of answer then return "TIMEOUT"', helper.ASK_SCRIPT)
         for printed, want in (("OK", "ok"), ("TIMEOUT", "timeout"), ("Cancel", "cancel"), ("", "cancel"), ("Open", "cancel")):
             with self.subTest(printed=printed):
-                self.program("osascript", "echo '%s'" % printed)
-                with mock.patch.object(helper, "is_wsl", lambda: False), \
+                fake = self.program("osascript", "echo '%s'" % printed)
+                with mock.patch.object(helper, "is_wsl", lambda: False), mock.patch.object(helper, "OSASCRIPT", fake), \
                         mock.patch.object(helper, "sys", types.SimpleNamespace(platform="darwin")), \
                         mock.patch.dict(os.environ, {"PATH": self.tmp.name + ":/usr/bin:/bin"}):
                     self.assertEqual(helper.dialog("text", True), want)
+
+    def test_the_question_window_program_never_comes_from_path(self):
+        helper = module()
+        fake = self.program("powershell.exe", "exit %d" % helper.ASK_OK)
+        os.mkdir(self.tmp.name + "/cwd")
+        Path(self.tmp.name + "/cwd/powershell.exe").write_text("#!/bin/sh\nexit %d\n" % helper.ASK_OK)
+        path = {"PATH": self.tmp.name + ":/usr/bin:/bin"}
+        with mock.patch.dict(os.environ, path), mock.patch.object(helper, "installed", lambda: {}), \
+                mock.patch.object(helper, "POWERSHELL_FIXED", self.tmp.name + "/absent/powershell.exe"):
+            self.assertIsNone(helper.powershell_path(), "a powershell.exe on PATH is not used")
+        with mock.patch.dict(os.environ, path), mock.patch.object(helper, "installed", lambda: {}), \
+                mock.patch.object(helper, "POWERSHELL_FIXED", fake):
+            self.assertEqual(helper.powershell_path(), fake, "without a saved path, the fixed system path")
+        self.assertEqual(helper.POWERSHELL_FIXED, "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+        self.assertEqual(helper.OSASCRIPT, "/usr/bin/osascript")
+        with mock.patch.dict(os.environ, path), mock.patch.object(helper, "is_wsl", lambda: True), \
+                mock.patch.object(helper, "installed", lambda: {}), mock.patch.object(helper, "POWERSHELL_FIXED", self.tmp.name + "/absent/powershell.exe"):
+            self.assertIsNone(helper.dialog("text", True), "no question window, so no yes")
+        self.program("osascript", "echo OK")
+        with mock.patch.dict(os.environ, path), mock.patch.object(helper, "is_wsl", lambda: False), \
+                mock.patch.object(helper, "sys", types.SimpleNamespace(platform="darwin")), \
+                mock.patch.object(helper, "OSASCRIPT", self.tmp.name + "/absent/osascript"):
+            self.assertIsNone(helper.dialog("text", True), "an osascript on PATH does not answer")
+
+    def test_a_saved_program_path_must_be_absolute(self):
+        helper = module()
+        os.mkdir(self.tmp.name + "/rel")
+        Path(self.tmp.name + "/rel/powershell.exe").write_text("x")
+        old = os.getcwd()
+        os.chdir(self.tmp.name)
+        self.addCleanup(os.chdir, old)
+        with mock.patch.object(helper, "installed", lambda: {"powershell": "rel/powershell.exe", "wt_path": "rel/powershell.exe"}), \
+                mock.patch.dict(os.environ, {"PATH": "/nonexistent"}):
+            self.assertIsNone(helper.saved_program("powershell.exe", "powershell"))
+            self.assertIsNone(helper.windows_program("powershell.exe", "powershell"))
+            with mock.patch.object(helper, "POWERSHELL_FIXED", self.tmp.name + "/absent/powershell.exe"):
+                self.assertIsNone(helper.powershell_path())
+        with mock.patch.object(helper, "installed", lambda: {"powershell": self.tmp.name + "/rel/powershell.exe"}):
+            self.assertEqual(helper.saved_program("powershell.exe", "powershell"), self.tmp.name + "/rel/powershell.exe")
 
     def test_every_kind_asks_before_it_opens(self):
         helper = module()
@@ -2412,6 +2452,41 @@ class ScriptTest(unittest.TestCase):
                 done = subprocess.run(["bash", "-c", block], capture_output=True, text=True, env=dict(env, XDG_STATE_HOME="/home/user/s"), timeout=20)
                 self.assertEqual(done.returncode, 0)
                 self.assertIn("ignores them", done.stdout)
+
+    def test_the_windows_scripts_take_system_programs_from_the_windows_folder_and_absolute_paths_only(self):
+        text = self.script("install-windows.sh")
+        import re as _re
+        found = _re.search(r"^find_exe\(\) \{\n.*?^\}\n", text, _re.M | _re.S)
+        self.assertTrue(found)
+        function = found.group(0)
+        self.assertLess(function.index("/mnt/c/Windows/System32/$1"), function.index("command -v"), "the Windows folder comes first")
+        self.assertNotIn("command -v powershell.exe", text)
+        tmp = tempfile.TemporaryDirectory(dir=os.path.realpath(tempfile.gettempdir()))
+        self.addCleanup(tmp.cleanup)
+        fake = Path(tmp.name) / "bin"
+        fake.mkdir()
+        (fake / "reg.exe").write_text("#!/bin/sh\n")
+        (fake / "reg.exe").chmod(0o755)
+        system = Path(tmp.name) / "system"
+        system.mkdir()
+        part = 'fail() { echo "fail: $*" >&2; exit 1; }\n' + function.replace("/mnt/c/Windows/System32", str(system)) + 'find_exe "$1"\n'
+        for path, want in ((str(fake) + ":/usr/bin", str(fake) + "/reg.exe"), (".", None), ("bin", None)):
+            with self.subTest(path=path):
+                done = subprocess.run([shutil.which("bash"), "-c", part, "x", "reg.exe"], capture_output=True, text=True, cwd=str(fake.parent) if path == "bin" else str(fake),
+                                      env={"PATH": path}, timeout=20)
+                if want:
+                    self.assertEqual((done.returncode, done.stdout.strip()), (0, want))
+                else:
+                    self.assertEqual((done.returncode, done.stdout), (1, ""))
+                    self.assertIn("not found as an absolute path", done.stderr)
+        (system / "reg.exe").write_text("#!/bin/sh\n")
+        (system / "reg.exe").chmod(0o755)
+        done = subprocess.run([shutil.which("bash"), "-c", part, "x", "reg.exe"], capture_output=True, text=True, env={"PATH": str(fake)}, timeout=20)
+        self.assertEqual(done.stdout.strip(), str(system / "reg.exe"), "the Windows folder wins over PATH")
+        self.assertIn('case "$wt" in /*) ;; *) wt="" ;; esac', text)
+        lines = self.script("uninstall-windows.sh").splitlines()
+        self.assertLess([i for i, l in enumerate(lines) if "System32/reg.exe" in l][0], [i for i, l in enumerate(lines) if "command -v reg.exe" in l][0])
+        self.assertIn('case "$reg" in /*) ;; *) reg="" ;; esac', lines)
 
     def test_uninstall_says_what_stays(self):
         for name in ("uninstall-windows.sh", "uninstall-macos.sh"):
