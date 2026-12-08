@@ -50,9 +50,11 @@ jobs:
           node-version: "24"
 
       - name: Check plugin manifest, SKILL.md frontmatter and roadmap frontmatter
+        if: ${{ !cancelled() }}
         run: python3 scripts/validate-plugin.py
 
       - name: Syntax-check shell scripts
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           while IFS= read -r -d '' script; do
@@ -61,12 +63,18 @@ jobs:
           done < <(find . -path ./.git -prune -o -type f \( -name '*.sh' -o -path './.githooks/*' \) -print0)
 
       - name: Run plugin tests (node)
+        if: ${{ !cancelled() }}
         run: |
-          set -euo pipefail
+          failed=""
           for t in tests/*-test.js tests/*-test.mjs; do
             echo "Running $t"
-            node "$t" || exit 1
+            node "$t" || failed="$failed $t"
           done
+          if [ -n "$failed" ]; then
+            echo "FAILED test files:$failed"
+            exit 1
+          fi
 
       - name: Run launcher tests (python)
+        if: ${{ !cancelled() }}
         run: python3 -m unittest discover -s launcher/tests -p '*_test.py'
