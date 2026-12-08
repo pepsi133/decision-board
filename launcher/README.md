@@ -530,6 +530,34 @@ entry.
   and call `--run`, as it could call `--run` before the approval existed. The window stops a link,
   not a program that already runs commands as you. The approval does not cover `SHELL`, which each
   call reads from its own environment.
+- Another local application can register the same URL scheme. The operating system then sends
+  the link, with the action and the entry name, to whichever handler it picks, and that program
+  can ignore the helper, log the names, or answer in its own way. The helper cannot see this and
+  cannot stop it. The link carries no secret and no command, but that program learns the action
+  and the entry name of each link. On Windows the scheme is the key
+  `HKEY_CURRENT_USER\Software\Classes\board-launcher`, and any program that runs as you can write
+  it. On macOS any application bundle can declare the scheme in its `Info.plist`.
+- The macOS application is signed ad hoc (`codesign --sign -`): the signature has no publisher
+  identity and no certificate chain. It makes the bundle a valid code object that the system opens,
+  and it proves nothing about who built it. The system has no publisher to compare, so it cannot
+  tell this application from another bundle that names itself `Board Launcher` and declares the same
+  scheme (its identifier `local.board-launcher` is a name that anyone can use), and no identity of a
+  developer is checked when the bundle changes. The application is an AppleScript handler that
+  starts `board_launcher.py`, and the trust of the helper rests on your configuration and your OK, not on
+  the signature. The install script builds the application on your computer, and it is not
+  notarized.
+- To list the handlers of the scheme on macOS, dump the database of Launch Services and read the
+  records that bind `board-launcher:`:
+
+  ```bash
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump \
+    | grep -E '^path:|board-launcher:'
+  ```
+
+  A `board-launcher:` line belongs to the `path:` line above it, the application that claims the
+  scheme. Yours is
+  `~/Applications/Board Launcher.app`. Any other path is a different handler, and
+  `lsregister -u <path>` removes its registration. The command needs no administrator rights.
 - Each user account on a computer needs its own install and its own configuration.
 - The ACL check reads POSIX ACLs and the NFSv4 attribute on Linux and the ACL of `ls -le` on macOS.
   It does not read an ACL that a Windows mount keeps. It checks the file and
