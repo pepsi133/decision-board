@@ -220,7 +220,7 @@ It prints nothing when the configuration has no entry. It starts nothing.
 
 If the folder of an entry is missing at launch, the tab shows the entry and the path of the
 configuration file to edit.
-The log is `~/.local/state/board-launcher/log`.
+The log is `~/.local/state/board-launcher/log`. A launch needs it: the helper opens nothing when it cannot write the record.
 
 ### Environment
 
@@ -462,8 +462,14 @@ helper does this:
 - An OK answer takes no question slot. So a caller can raise one question after the other while you
   accept each one. Each OK opens only an entry that your configuration lists.
 - It writes its log and its other state files only as regular files, never through a symbolic link.
-- It opens nothing when it cannot write the log. A log that is a symbolic link is the state error
-  `the state file … is a link or not a regular file`.
+- It opens nothing when it cannot write the log. The helper writes the record of a launch
+  (`ok <action>/<name>`) after your OK and before it starts the program, so a launch that the log
+  cannot hold never starts. When that write fails, for example on a full disk, the reply and the
+  window name the log, and nothing starts. A failed start adds an `error` line after the record.
+  The helper keeps the size limit of the log (256 KB) and moves a larger log to `log.1` first. A
+  log that is a symbolic link is the state error `the state file … is a link or not a regular file`.
+  `--check` says when the log cannot be opened for writing, when its folder cannot be written and
+  when the disk has no free space. It writes nothing for that.
 - `--report` reads the last 4 KB of the log, and only when the log is a regular file.
 - It reads the configuration through one open file, below folders that only you or root can
   change. See "Configuration" for the rules.

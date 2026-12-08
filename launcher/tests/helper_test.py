@@ -414,6 +414,13 @@ class UrlTest(Case):
         self.assertEqual(self.real("board-launcher://tmux/demo")[0], 1)
         self.assertFalse(gone.exists(), "a link to a file that does not exist creates no file")
 
+    def test_a_log_file_that_cannot_be_written_is_named_as_the_file(self):
+        helper = module()
+        path = Path(self.tmp.name) / "log"
+        path.write_text("")
+        error = helper.no_state(path, PermissionError(errno.EACCES, "Permission denied"))
+        self.assertEqual(str(error), "the state file %s cannot be written: Permission denied" % path)
+
     def test_a_state_folder_that_cannot_be_written_is_an_error_and_not_too_fast(self):
         blocker = Path(self.tmp.name) / "a-file"
         blocker.write_text("")
@@ -1679,6 +1686,126 @@ class LogTest(Case):
                     (self.folder / mark).unlink()
         self.assertEqual(self.real("board-launcher://tmux/demo")[0], 0)
         self.assertTrue(self.log.read_text().endswith(" ok tmux/demo\n"))
+
+    def real_with_failing_write(self, url="board-launcher://tmux/demo", error=errno.ENOSPC):
+        """A launch in this process whose record fails at the write, after the check of the log has passed."""
+        self.started, self.notes = [], []
+        self.helper = module()
+        real_write = os.write
+
+        def write(fd, data):
+            if b" ok " in data or b" dry-run " in data:
+                raise OSError(error, os.strerror(error))
+            return real_write(fd, data)
+        with mock.patch.object(self.helper.os, "write", write):
+            return self.real(url)
+
+    def test_a_launch_whose_record_cannot_be_written_starts_nothing_and_names_the_log(self):
+        code, reply = self.real_with_failing_write()
+        want = "the log %s cannot be written: No space left on device. Nothing was started" % self.log
+        self.assertEqual((code, reply), (1, {"state": "error", "text": want}))
+        self.assertEqual(self.started, [], "nothing starts")
+        self.assertEqual(len(self.notes), 1)
+        self.assertIn(want, self.notes[0])
+        self.assertIn("Log: %s" % self.log, self.notes[0])
+        self.assertNotIn(" ok tmux/demo", self.log.read_text() if self.log.exists() else "")
+
+    def test_a_dry_run_reports_a_record_that_cannot_be_written(self):
+        helper = module()
+        self.log.mkdir()
+        env = {"BOARD_LAUNCHER_CONFIG": str(self.config), "XDG_STATE_HOME": self.tmp.name + "/state", "BOARD_LAUNCHER_DRY_RUN": "1"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(helper, "log_ready", lambda: None), \
+                mock.patch.object(helper, "has_window", lambda: True), mock.patch.object(helper, "is_wsl", lambda: False), \
+                mock.patch.object(helper, "state_files_ready", lambda action, target: None), \
+                self.assertRaises(helper.NoState) as raised:
+            helper.from_url(["board-launcher://tmux/demo"])
+        self.assertIn("the log %s cannot be written" % self.log, str(raised.exception))
+
+    def launch_with_start(self, start):
+        """A launch in this process whose start is the function `start`."""
+        class Hook(list):
+            def append(self, argv):
+                start(argv)
+        self.helper, self.started, self.notes = module(), Hook(), []
+        return self.real("board-launcher://tmux/demo")
+
+    def test_the_record_is_written_before_the_program_starts(self):
+        seen = []
+        code, reply = self.launch_with_start(lambda argv: seen.append(self.log.read_text()))
+        self.assertEqual(code, 0)
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(seen[0].endswith(" ok tmux/demo\n"), "the record exists when the start runs")
+        self.assertEqual(self.log.read_text().count(" ok tmux/demo\n"), 1, "and it is written one time")
+
+    def test_a_start_that_fails_leaves_the_record_and_an_error_line(self):
+        def start(argv):
+            raise self.helper.Failed("could not start term")
+        code, reply = self.launch_with_start(start)
+        self.assertEqual(code, 1)
+        lines = self.log.read_text().splitlines()
+        self.assertTrue(lines[0].endswith(" ok tmux/demo") and lines[1].endswith(" error could not start term"), lines)
+
+    def test_a_launch_with_a_large_log_rotates_it_and_writes_its_record(self):
+        helper = module()
+        self.log.write_text("old line\n" + "x" * helper.LOG_LIMIT)
+        self.started, self.notes = [], []
+        self.assertEqual(self.real("board-launcher://tmux/demo")[0], 0)
+        self.assertTrue((self.folder / "log.1").read_text().startswith("old line\n"))
+        self.assertTrue(self.log.read_text().endswith(" ok tmux/demo\n"))
+        self.assertEqual(self.log.read_text().count("\n"), 1)
+
+    def test_write_log_raises_only_when_it_is_strict(self):
+        helper = module()
+        self.log.mkdir()
+        helper.write_log(self.folder, "a line")
+        with self.assertRaises(helper.NoState) as raised:
+            helper.write_log(self.folder, "a line", strict=True)
+        self.assertIn("the log %s cannot be written" % self.log, str(raised.exception))
+        self.log.rmdir()
+        with mock.patch.object(helper.os, "write", lambda fd, data: len(data) - 1), self.assertRaises(helper.NoState):
+            helper.write_log(self.folder, "a line", strict=True)
+
+    def check(self, **patches):
+        helper, out = module(), io.StringIO()
+        with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config), "XDG_STATE_HOME": self.tmp.name + "/state"}), \
+                mock.patch.object(helper, "has_window", lambda: True), contextlib.redirect_stdout(out), \
+                contextlib.ExitStack() as stack:
+            for name, value in patches.items():
+                stack.enter_context(mock.patch.object(helper.os, name, value))
+            code = helper.check()
+        return code, [line for line in out.getvalue().splitlines() if line.startswith("unsafe file")]
+
+    def test_check_reports_a_log_that_cannot_be_written(self):
+        self.assertEqual(self.check(), (0, []), "no log yet in a folder that can be written")
+        self.log.write_text("a line\n")
+        self.assertEqual(self.check(), (0, []))
+        self.log.chmod(0o400)
+        if os.access(str(self.log), os.W_OK):
+            self.log.chmod(0o600)
+        else:
+            code, lines = self.check()
+            self.assertEqual(code, 1)
+            self.assertEqual(lines, ["unsafe file: %s: the log cannot be opened for writing: Permission denied. "
+                                     "No entry opens until the log can be written" % self.log])
+            self.log.chmod(0o600)
+        self.log.unlink()
+        code, lines = self.check(access=lambda path, mode: False)
+        self.assertEqual((code, lines), (1, ["unsafe file: %s: the folder %s cannot be written, so the log cannot be created. "
+                                             "No entry opens until the log can be written" % (self.log, self.folder)]))
+        full = os.statvfs_result((4096, 4096, 100, 0, 0, 0, 0, 0, 0, 255))
+        code, lines = self.check(statvfs=lambda path: full)
+        self.assertEqual((code, len(lines)), (1, 1))
+        self.assertIn("has no free space. No entry opens until the log can be written", lines[0])
+
+    def test_check_names_a_log_that_is_a_folder_once(self):
+        self.log.mkdir()
+        code, lines = self.check()
+        self.assertEqual((code, lines), (1, ["unsafe file: %s: the file is a link or not a regular file" % self.log]))
+
+    def test_check_creates_no_file(self):
+        shutil.rmtree(str(self.folder))
+        self.assertEqual(self.check()[0], 0)
+        self.assertFalse(self.folder.exists())
 
     def test_a_large_log_moves_to_a_second_file(self):
         helper = module()

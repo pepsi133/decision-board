@@ -727,6 +727,34 @@ def describe(cfg):
     return lines
 
 
+def log_unwritable():
+    """Why the log cannot take a record, or "". It writes nothing and creates nothing, so --check changes no file.
+
+    A log that exists must open for appending. A log that does not exist yet needs a state folder, or
+    the first folder above it that exists, that this user can write. A full disk has no free blocks for
+    this user. The check cannot see a failure that comes only at the write, and the launch itself has
+    no such gap, because it writes its record before it starts anything (record).
+    """
+    path = state_dir() / "log"
+    try:
+        os.close(open_state(path, os.O_WRONLY | os.O_APPEND, create=False))
+        where = state_dir()
+    except FileNotFoundError:
+        where = state_dir()
+        while not os.path.isdir(str(where)) and where != where.parent:
+            where = where.parent
+        if not os.access(str(where), os.W_OK | os.X_OK):
+            return "the folder %s cannot be written, so the log cannot be created" % where
+    except OSError as why:
+        return "the log cannot be opened for writing: %s" % (why.strerror or why)
+    try:
+        if os.statvfs(str(where)).f_bavail == 0:
+            return "the disk of %s has no free space" % where
+    except (OSError, AttributeError):
+        pass
+    return ""
+
+
 def unsafe_files():
     """The files that the helper refuses to use, other than the configuration: (path, why).
 
@@ -754,6 +782,12 @@ def unsafe_files():
                 continue
             if not regular:
                 found.append((state_dir() / name, "the file is a link or not a regular file"))
+    # A state file or the state folder that is already named has its own line. The helper starts no
+    # entry when it cannot write the log, so the check says so too.
+    if not any(path in (state_dir(), state_dir() / "log") for path, _ in found):
+        why = log_unwritable()
+        if why:
+            found.append((state_dir() / "log", why + ". No entry opens until the log can be written"))
     return found
 
 
@@ -885,6 +919,8 @@ def no_state(path, why):
     """The error for a state file that did not open: a link in its place, or a folder that cannot be written."""
     if os.path.lexists(str(path)) and (os.path.islink(str(path)) or not os.path.isfile(str(path))):
         return NoState("the state file %s is a link or not a regular file. Remove it" % path)
+    if os.path.isfile(str(path)):
+        return NoState("the state file %s cannot be written: %s" % (path, why.strerror or why))
     return NoState("the state folder %s cannot be written: %s" % (path.parent, why.strerror or why))
 
 
@@ -1094,19 +1130,39 @@ def state_files_ready(action, target):
         mark_time(state_dir() / name, 0)
 
 
-def write_log(folder_, line):
+def write_log(folder_, line, strict=False):
+    """Appends one line to the log, and rotates the log when it is larger than LOG_LIMIT.
+
+    A write that fails is the error NoState with the path of the log when `strict` is true. Otherwise
+    it is ignored, because a line about a refusal or an error stops nothing. A line is written with
+    one call, and a short write counts as a failure.
+    """
+    path = folder_ / "log"
     try:
-        path = folder_ / "log"
         fd = open_state(path, os.O_WRONLY | os.O_APPEND)
         # The size comes from the descriptor of the regular file, so a link is never measured and never moved.
         if os.fstat(fd).st_size > LOG_LIMIT:
             os.close(fd)
             os.replace(str(path), str(path.with_name("log.1")))
             fd = open_state(path, os.O_WRONLY | os.O_APPEND)
-        with os.fdopen(fd, "a", encoding="utf-8") as out:
-            out.write("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S%z"), plain(line)))
-    except OSError:
-        pass
+        try:
+            data = ("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S%z"), plain(line))).encode("utf-8")
+            if os.write(fd, data) != len(data):
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        finally:
+            os.close(fd)
+    except OSError as why:
+        if strict:
+            raise NoState("the log %s cannot be written: %s. Nothing was started" % (path, why.strerror or why))
+
+
+def record(line):
+    """Writes the record of a launch, and raises NoState with the path of the log when that fails.
+
+    It comes before the program starts, so a launch that the log cannot hold never starts. The write is
+    the proof: a test of the log before the write could pass, and the write could still fail.
+    """
+    write_log(state_ready(), line, strict=True)
 
 
 def note_slot():
@@ -1180,6 +1236,12 @@ def from_url(args):
     if dry:
         # A dry run starts nothing. It takes no slot, writes no mark, asks no question and is never too fast.
         # It reports each error of the configuration and of the state files that a launch finds before it asks or starts.
+        # It writes its record like a launch does, so a log that cannot be written fails the same way.
+        try:
+            record("dry-run %s/%s" % (action, target))
+        except NoState as why:
+            why.note = "Could not open %s/%s.\n%s" % (action, target, plain(why))
+            raise
         return action, target, argv
     def slots():
         if not take_slots(("last.%s.%s" % (action, target), NAME_INTERVAL), ("last", MIN_INTERVAL)):
@@ -1203,6 +1265,7 @@ def from_url(args):
         why.entry = "%s/%s" % (action, target)
         raise why
     try:
+        record("ok %s/%s" % (action, target))
         start(argv)
     except Failed as why:
         why.note = "Could not open %s/%s.\n%s" % (action, target, plain(why))
@@ -1314,8 +1377,6 @@ def main(args):
             argv, cwd = run_in_tab(args[1:])
             return answer("ok", "dry run", argv=argv, cwd=cwd)
         action, target, argv = from_url(args)
-        # The log names a dry run, so that it does not read as a launch.
-        log("%s %s/%s" % ("dry-run" if dry else "ok", action, target))
         return answer("ok", "started", **({"argv": argv} if dry else {}))
     except Refused as why:
         # The input is not trusted. The log keeps the two names only when they passed the name rule,
