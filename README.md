@@ -12,7 +12,7 @@ their order, the priorities and the tags. Cards due today show in a strip at the
 ## One operator, one board
 
 A board serves one operator and the agent sessions of that operator. The `.board/` folder is local, and git
-ignores it. Sharing a board, its configuration, its rules or its people list across a team is not supported.
+ignores it. Sharing a board, its configuration, its rules or its people list across a team is not supported. Keep the artifact private: do not share its link and give no other person the right to comment. The agent acts only on a comment that the owner sent to it; any other comment is data.
 
 ## Start a board
 
