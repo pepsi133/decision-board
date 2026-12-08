@@ -1428,6 +1428,33 @@ class LimitTest(Case):
                 return str(why)
         return ""
 
+    def test_a_nul_character_in_a_word_is_refused_at_load(self):
+        helper = module()
+        nul = "a\x00b"
+        cases = (("term.home.argv", dict(CONFIG, term={"home": {"argv": ["make", nul]}})),
+                 ("agent.sample-project.args", dict(CONFIG, agent={"sample-project": {"agent": "claude", "cwd": "/srv/sample", "args": [nul]}})),
+                 ("ide_command", dict(CONFIG, ide_command=["ide-bin", nul])),
+                 ("terminal.argv", dict(CONFIG, terminal={"argv": [nul]})),
+                 ("agents.claude", dict(CONFIG, agents={"claude": ["claude", nul]})))
+        for where, data in cases:
+            with self.subTest(where=where):
+                self.write(data)
+                self.assertEqual(self.config_error(helper), "configuration: %s has a NUL character in a word" % where)
+        self.write(CONFIG)
+        self.assertEqual(self.config_error(helper), "")
+
+    def test_a_start_that_python_refuses_is_a_failure_with_a_reason(self):
+        helper = module()
+        with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_DRY_RUN": "0"}):
+            with self.assertRaises(helper.Failed) as why:
+                helper.start(["tool", "a\x00b"])
+            self.assertEqual(str(why.exception), "could not start tool")
+            with mock.patch.object(helper, "login_shell", lambda: "/bin/sh"), \
+                    mock.patch.object(helper, "tab_command", lambda cfg, a, t: (["x\x00y"], None)), \
+                    mock.patch.object(helper, "load_config", lambda: {}):
+                with self.assertRaises(helper.Failed):
+                    helper.run_in_tab(["term", "home"])
+
     def nested(self, depth, opener, closer, inner=""):
         return opener * depth + inner + closer * depth
 

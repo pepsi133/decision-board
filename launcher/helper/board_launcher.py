@@ -376,6 +376,7 @@ def text(value, where, pattern=None):
 
 def words(value, where):
     need(isinstance(value, list) and value and all(isinstance(w, str) and w for w in value), where + " must be a list of words")
+    need(all("\x00" not in w for w in value), where + " has a NUL character in a word")
     return list(value)
 
 
@@ -988,7 +989,7 @@ def start(argv):
     try:
         child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, start_new_session=True)
-    except OSError:
+    except (OSError, ValueError):
         raise Failed("could not start %s" % os.path.basename(argv[0]))
     try:
         # A terminal program hands the tab to its running window and ends at once.
@@ -1086,7 +1087,10 @@ def run_in_tab(args):
             raise Failed("the folder %s does not exist. Edit the entry %s/%s in %s" % (cwd, args[0], args[1], config_path()))
     if dry:
         return argv, cwd
-    os.execvp(argv[0], argv)
+    try:
+        os.execvp(argv[0], argv)
+    except ValueError:
+        raise Failed("could not start %s" % os.path.basename(argv[0]))
 
 
 def last_line():
