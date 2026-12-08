@@ -15,12 +15,23 @@ if "$reg" query "$key" >/dev/null 2>&1; then
 else
   echo "No registry key $key"
 fi
-rm -f "$dest/board_launcher.py" "$dest/install.json"
-rmdir "$dest" 2>/dev/null || true
-state="${XDG_STATE_HOME:-$HOME/.local/state}/board-launcher"
-rm -f "$state/log" "$state/log.1" "$state/last" "$state"/last.* "$state"/ask.* "$state"/declined.* "$state/note" "$state/lock" "$state/asking"
-rmdir "$state" 2>/dev/null || true
-echo "Removed the helper and its state files. The configuration file stays: ${XDG_CONFIG_HOME:-$HOME/.config}/board-launcher/config.json"
+if [ -L "$dest" ]; then
+  echo "$dest is a link, so the helper in it was not removed."
+else
+  rm -f "$dest/board_launcher.py" "$dest/install.json"
+  rmdir "$dest" 2>/dev/null || true
+  echo "Removed the helper in $dest"
+fi
+state="$HOME/.local/state/board-launcher"
+# The install scripts refuse a state folder that is a link, and so does this script: it removes nothing in the target of a link.
+if [ -L "$state" ]; then
+  echo "$state is a link, so its files were not removed. Remove the link, and the files in its target if you want them gone."
+else
+  rm -f "$state/log" "$state/log.1" "$state/last" "$state"/last.* "$state"/ask.* "$state"/declined.* "$state/note" "$state/lock" "$state/asking"
+  rmdir "$state" 2>/dev/null || true
+  echo "Removed the state files of $state"
+fi
+echo "The configuration file stays: $HOME/.config/board-launcher/config.json"
 echo "Chrome keeps your \"Always allow\" choice for board-launcher links. This script cannot remove it."
 echo "The choice is active again after a new install. To remove it in Chrome: Delete browsing data,"
 echo "All time, Cookies and other site data. That removes the choice for every site and signs you out of sites."

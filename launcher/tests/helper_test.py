@@ -2529,6 +2529,65 @@ class ScriptTest(unittest.TestCase):
         self.assertLess([i for i, l in enumerate(lines) if "System32/reg.exe" in l][0], [i for i, l in enumerate(lines) if "command -v reg.exe" in l][0])
         self.assertIn('case "$reg" in /*) ;; *) reg="" ;; esac', lines)
 
+    def test_uninstall_removes_no_state_file_through_a_link_and_removes_them_in_a_folder(self):
+        for name in ("uninstall-windows.sh", "uninstall-macos.sh"):
+            with self.subTest(name=name):
+                lines = self.script(name).splitlines()
+                first = [i for i, line in enumerate(lines) if line.startswith("state=")][0]
+                end = lines.index("fi", first)
+                block = "\n".join(lines[first:end + 1])
+                self.assertLess(block.index('if [ -L "$state" ]'), block.index("rm -f"), "the test of the link comes first")
+                tmp = tempfile.TemporaryDirectory(dir=os.path.realpath(tempfile.gettempdir()))
+                self.addCleanup(tmp.cleanup)
+                target = Path(tmp.name) / "target"
+                target.mkdir()
+                for file in ("log", "last", "last.term.home", "lock", "keep"):
+                    (target / file).write_text("x")
+                base = Path(tmp.name) / "home" / ".local" / "state"
+                base.mkdir(parents=True)
+                (base / "board-launcher").symlink_to(target)
+                env = {"PATH": os.environ["PATH"], "HOME": str(Path(tmp.name) / "home"), "XDG_STATE_HOME": str(Path(tmp.name) / "elsewhere")}
+                done = subprocess.run([shutil.which("bash"), "-c", "set -euo pipefail\n" + block], capture_output=True, text=True, env=env, timeout=20)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(sorted(p.name for p in target.iterdir()), ["keep", "last", "last.term.home", "lock", "log"], "nothing in the target of the link is removed")
+                self.assertIn("is a link, so its files were not removed", done.stdout)
+                self.assertNotIn("Removed", done.stdout)
+                (base / "board-launcher").unlink()
+                real = base / "board-launcher"
+                real.mkdir()
+                for file in ("log", "last", "last.term.home", "lock", "keep"):
+                    (real / file).write_text("x")
+                done = subprocess.run([shutil.which("bash"), "-c", "set -euo pipefail\n" + block], capture_output=True, text=True, env=env, timeout=20)
+                self.assertEqual((done.returncode, done.stdout, sorted(p.name for p in real.iterdir())), (0, "Removed the state files of %s\n" % real, ["keep"]))
+
+    def test_uninstall_removes_no_helper_file_through_a_link(self):
+        for name, files in (("uninstall-windows.sh", ("board_launcher.py", "install.json")), ("uninstall-macos.sh", ("board_launcher.py",))):
+            with self.subTest(name=name):
+                lines = self.script(name).splitlines()
+                first = [i for i, line in enumerate(lines) if line.startswith('if [ -L "$dest" ]')][0]
+                block = "\n".join(lines[first:lines.index("fi", first) + 1])
+                tmp = tempfile.TemporaryDirectory(dir=os.path.realpath(tempfile.gettempdir()))
+                self.addCleanup(tmp.cleanup)
+                target = Path(tmp.name) / "target"
+                target.mkdir()
+                for file in files:
+                    (target / file).write_text("x")
+                link = Path(tmp.name) / "dest"
+                link.symlink_to(target)
+                run = lambda: subprocess.run([shutil.which("bash"), "-c", 'set -euo pipefail\ndest="$1"\n' + block, "x", str(link)],
+                                             capture_output=True, text=True, env={"PATH": os.environ["PATH"]}, timeout=20)
+                done = run()
+                self.assertEqual((done.returncode, sorted(p.name for p in target.iterdir())), (0, sorted(files)))
+                self.assertIn("is a link, so the helper in it was not removed", done.stdout)
+                self.assertNotIn("Removed", done.stdout)
+                link.unlink()
+                link.mkdir()
+                for file in files:
+                    (link / file).write_text("x")
+                done = run()
+                self.assertEqual((done.returncode, list(link.parent.glob("dest"))), (0, []), "the folder is removed when it is empty")
+                self.assertIn("Removed the helper", done.stdout)
+
     def test_uninstall_says_what_stays(self):
         for name in ("uninstall-windows.sh", "uninstall-macos.sh"):
             with self.subTest(name=name):
