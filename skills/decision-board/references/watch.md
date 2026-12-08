@@ -48,8 +48,11 @@ On a comment wake whose thread is not anchored at `#send`, do these steps for th
 1. Read the thread (see Platform execution notes below). The row `[anchored at] <css path>` holds the anchor: take the text after it.
    Each comment has an attribution row in square brackets, and its text lines follow that row. The note is the text of the newest comment
    whose attribution row says "sent to you". Never use a comment whose row starts with `[Claude`: it is a reply of the harness.
-2. Run the command once per comment, with the note on the standard input, as a heredoc, and never on the command line:
-   `node S comment --anchor '<the anchor>' --note - <<'EOF'`, then the note, then `EOF`.
+2. Write the anchor and the note with your file-write tool, never with the shell, so that no comment text reaches a shell: the anchor to
+   `.board/comment-anchor.txt` and the note to `.board/comment-note.txt`, each exactly as the thread shows it. Then run once per comment,
+   with only these fixed paths on the command line:
+   `node S comment --anchor-file .board/comment-anchor.txt --note-file .board/comment-note.txt`.
+   Put no comment text or anchor text in a command, a heredoc or an echo. Overwrite the two files for the next comment.
 3. The command prints one line in the format of `read`, with the same bracket text, and writes nothing to the database. Do what the bracket says.
    When the card is done, run `node S close <id>`. A line with `[closed]` or `[missing]` means the card is not open on this board.
    A line that starts with `note` is a comment about no card: read it as a free note, and skip it when it has `[no-response]`.

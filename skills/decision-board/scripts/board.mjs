@@ -30,7 +30,7 @@ const USAGE = `Usage: node ${SELF} <command> ... [--state <file>]
   sync <file> [--source <s>] [<file> [--source <s>]]... [--allow-close]   add and change cards; a --source closes that source's cards its file no longer holds; a source marked failed closes none without --allow-close
   sync --events [--ack <stamp>]             print the events of each source that are not acknowledged, sync by sync: baseline, new, changed, resolved, returned, and in the last line a stamp; writes nothing. --ack <stamp> removes the events that the printing with that stamp held; later ones stay
   failed [<source>... [--reason <text>] | --clear <source>...]   mark sources whose fetch failed, so the board names them; a sync with that --source or --clear removes the mark; no argument lists the marks
-  comment --anchor '<anchor>' --note -      one comment that the operator sent to Claude on a card, its text on the standard input; prints one line, writes nothing to the database
+  comment --anchor-file <file> --note-file <file>   one comment that the operator sent to Claude on a card; the anchor and the text are files inside the board folder; prints one line, writes nothing to the database
   close <id>... [--result <text>]           close cards; --result stores one text on each of them
   read --dump <dir> [--all] --dumped        the batches that wait (dump: batches with status "sent"); --dumped: the dump calls succeeded; --all also prints handled ones
   waiting (--dump <dir> | --count <watch file> --watcher <id>)   the ids of the batches that wait, or "none"; --count: the watcher's step, with the poll count and the dump folder of the watch file
@@ -93,7 +93,7 @@ export const FLAGS = {
   close: ["state", "result", "confirmed"],
   failed: ["state", "reason", "clear", "confirmed"],
   read: ["state", "dump", "all", "dumped"],
-  comment: ["state", "anchor", "note"],
+  comment: ["state", "anchor-file", "note-file"],
   waiting: ["dump", "count", "watcher"],
   ack: ["state", "dump", "close", "result", "confirmed"],
   guide: ["state", "dump", "id", "kind", "item", "archive", "delete", "confirmed", "reply"],
@@ -1216,13 +1216,25 @@ function cmdClose(a, log) {
   r.finish(log);
 }
 
-// comment --anchor <path> --note -: one comment that the operator sent to Claude on a card, the text on the standard input.
-// It writes nothing to the database: one line in the format of read, and a decisions.md row for an own answer.
+// The text of a file inside the board folder, for a command that takes untrusted text (a comment). The text never
+// passes through a shell: the agent writes the file with its file tool. A path with .. is refused before it is
+// resolved, and the real path (links followed) must lie inside the real board folder.
+function boardFileText(r, file, option) {
+  if (!file) fail(`comment: give ${option} <file>`);
+  if (file.split("/").flatMap((x) => x.split(path.sep)).includes("..")) fail(`comment: ${option} ${shownPath(file)}: a path with .. is refused`);
+  let real, root;
+  try { real = fs.realpathSync(file); root = fs.realpathSync(r.dir); } catch (e) { fail(`comment: ${option} ${shownPath(file)}: cannot read it (${e.code || e.message})`); }
+  const rel = path.relative(root, real);
+  if (rel === "" || rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) fail(`comment: ${option} ${shownPath(file)}: the file must be inside the board folder ${shownPath(root)}`);
+  if (!fs.statSync(real).isFile()) fail(`comment: ${option} ${shownPath(file)}: not a file`);
+  return fs.readFileSync(real, "utf8").trim();
+}
+// comment --anchor-file <file> --note-file <file>: one comment that the operator sent to Claude on a card. The anchor and the
+// text are files in the board folder. It writes nothing to the database: one line in the format of read, and a decisions.md row for an own answer.
 function cmdComment(a, log) {
-  const anchor = one(a, "anchor");
-  if (one(a, "note") !== "-" || !anchor) fail("comment: give --anchor '<the anchor>' and --note - with the comment text on the standard input");
-  const text = fs.readFileSync(0, "utf8").trim();
-  const r = new Run(a), stand = standingRe(r.config ? r.config.standing : undefined), m = /(?:^|[\s>])#(card-[A-Za-z0-9_-]*)(?=$|[\s>])/.exec(anchor), id = m ? P.cardIdOf(m[1]) : "", c = id && r.card(id);
+  const r = new Run(a), anchor = boardFileText(r, one(a, "anchor-file"), "--anchor-file"), text = boardFileText(r, one(a, "note-file"), "--note-file");
+  if (!anchor) fail("comment: the anchor file is empty");
+  const stand = standingRe(r.config ? r.config.standing : undefined), m = /(?:^|[\s>])#(card-[A-Za-z0-9_-]*)(?=$|[\s>])/.exec(anchor), id = m ? P.cardIdOf(m[1]) : "", c = id && r.card(id);
   const nk = P.noteKind(text), flags = [], f = !nk ? "[no-response]" : c ? noteFlag("", text, P.optionsOf(P.coerce("item", c)).length) : "";
   if (f) flags.push(f);
   { const rf = ruleFlag(flags, c, text, stand); if (rf) flags.push(rf); }

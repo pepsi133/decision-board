@@ -199,3 +199,8 @@ ok("references tell the agent about results, the status guide and the comments c
   assert.deepEqual(JSON.parse(block).comments, {});
   assert.ok(read(REF, "build.md").includes("node S check --url URL"));
 });
+ok("watch.md passes no comment text through a shell", () => {
+  const md = read(REF, "watch.md").replace(/\s+/g, " ");
+  assert.ok(md.includes("--anchor-file .board/comment-anchor.txt --note-file .board/comment-note.txt"), "files, fixed paths");
+  assert.ok(!md.includes("<<'EOF'") && !md.includes("--note -") && !md.includes("--anchor '"), "no heredoc, no text on the command line");
+});

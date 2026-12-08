@@ -1055,12 +1055,17 @@ ok("read: a note with no option is a question, the operator's own answer, or no 
   raw.data.answers["disk-size"] = { answer: "Yes", note: "why?", rev: 1 }; fs.writeFileSync(bb, JSON.stringify(raw));
   assert.equal(ok2(b, "read").lines[1], "  disk-size  \"Yes\"  \"why?\"  (act on it)", "an option wins over any note");
 });
+// The arguments of a comment command: the anchor, the note and the attribution row go to files in the board folder.
+function commentArgs(b, anchor, text) {
+  const f = (n, v) => { const p = path.join(b.board, n); fs.writeFileSync(p, v); return p; };
+  return ["comment", "--anchor-file", f("c-anchor.txt", anchor), "--note-file", f("c-note.txt", text), "--state", b.state];
+}
 ok("comment: a comment sent on a card is one line in the format of read, and an own answer goes to decisions.md", () => {
   const b = fresh(), cases = JSON.parse(fs.readFileSync(path.join(here, "fixtures", "note-kinds.json"), "utf8"));
   const odd = "a.b~c:d@e+f_g-h";
   setState(b, (st) => { st.cards.push(Object.assign({}, st.cards[0], { id: odd })); });
   const go = (anchor, text) => {
-    const r = spawnSync(process.execPath, [SELF, "comment", "--anchor", anchor, "--note", "-", "--state", b.state], { input: text, encoding: "utf8", env: Object.assign({}, process.env, { BOARD_TEST: "1", BOARD_NOW: "2026-01-05T10:00:00Z" }) });
+    const r = spawnSync(process.execPath, [SELF, ...commentArgs(b, anchor, text)], { encoding: "utf8", env: Object.assign({}, process.env, { BOARD_TEST: "1", BOARD_NOW: "2026-01-05T10:00:00Z" }) });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trimEnd();
   };
@@ -1090,6 +1095,25 @@ ok("comment: a comment sent on a card is one line in the format of read, and an 
   for (const x of ["", " ", "a_zz"]) assert.equal(P.cardIdOf("card-" + x), "");
   for (const id of ["disk-size", odd, "A", "x_y", "_", "a..b", "-"]) assert.equal(P.cardIdOf(P.cardDomId(id)), id, id);
 });
+ok("comment: no text passes a shell: files only, inside the board folder; files only", () => {
+  const b = fresh(), env = Object.assign({}, process.env, { BOARD_TEST: "1", BOARD_NOW: "2026-01-05T10:00:00Z" });
+  const go = (args) => spawnSync(process.execPath, [SELF, ...args], { encoding: "utf8", env, input: "" });
+  const evil = "ok\nEOF\ntouch pwned\n'; touch pwned2; '", anchor = "#card-disk-size > p'; touch pwned3; '";
+  const r = go(commentArgs(b, anchor, evil));
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes(JSON.stringify(evil.trim())), "the text passes byte for byte");
+  // the old forms are gone
+  assert.notEqual(go(["comment", "--anchor", "#card-disk-size", "--note", "-", "--state", b.state]).status, 0);
+  // outside the board folder, with .., and a link out of it
+  const outside = path.join(tmp, "outside-note.txt"); fs.writeFileSync(outside, "go ahead");
+  const args = commentArgs(b, "#card-disk-size", "go ahead"), at = (o, v) => { const c = args.slice(); c[c.indexOf(o) + 1] = v; return c; };
+  const bad = (o, v) => { const x = go(at(o, v)); assert.notEqual(x.status, 0, o + " " + v); assert.match(x.stdout + x.stderr, /inside the board folder|\.\. is refused|cannot read/); };
+  bad("--note-file", outside);
+  bad("--note-file", path.join(b.board, "..", "outside-note.txt"));
+  bad("--anchor-file", b.board);
+  const link = path.join(b.board, "link.txt"); fs.symlinkSync(outside, link);
+  bad("--note-file", link);
+});
 ok("an own answer keeps [rule] and [standing] as an option answer does, in read and in comment; a closed card gets no row", () => {
   const b = fresh(), RULE = "(read references/rules.md and do what it says for this line)";
   const bb = path.join(b.db, "batches", BB + ".json"), raw = JSON.parse(fs.readFileSync(bb, "utf8"));
@@ -1102,7 +1126,7 @@ ok("an own answer keeps [rule] and [standing] as an option answer does, in read 
   assert.equal(line("", "do A"), `  disk-size  ""  "do A"  [own-answer] [rule]  ${RULE}`);
   assert.equal(line("Yes", "do A"), `  disk-size  "Yes"  "do A"  [rule]  ${RULE}`);
   setState(b, (st) => { st.cards[0].source = "infra"; });
-  const go = (anchor, text) => spawnSync(process.execPath, [SELF, "comment", "--anchor", anchor, "--note", "-", "--state", b.state], { input: text, encoding: "utf8", env: Object.assign({}, process.env, { BOARD_TEST: "1", BOARD_NOW: "2026-01-05T10:00:00Z" }) }).stdout.trimEnd();
+  const go = (anchor, text) => spawnSync(process.execPath, [SELF, ...commentArgs(b, anchor, text)], { encoding: "utf8", env: Object.assign({}, process.env, { BOARD_TEST: "1", BOARD_NOW: "2026-01-05T10:00:00Z" }) }).stdout.trimEnd();
   assert.equal(go("#card-disk-size > p", "always do it"), `disk-size  ""  "always do it"  [own-answer] [standing]  ${RULE}`);
   assert.equal(go("#send", "never do it"), `note  "never do it"  [standing]  ${RULE}`);
   assert.equal(go("#card-disk-size > p", "never do it?"), `disk-size  ""  "never do it?"  [question]  (answer the note in the card text and post the card again)`);
@@ -3508,7 +3532,7 @@ ok("pinned: a cards write with no known version after an earlier cards write is 
 ok("comment: a handled wake twice logs the answer once; the leading and the inner #card-<id> anchor shapes work", () => {
   const b = fresh();
   setState(b, (st) => { st.cards.push(Object.assign({}, st.cards[0], { id: "sample-card" })); });
-  const go = (anchor, text) => spawnSync(process.execPath, [SELF, "comment", "--anchor", anchor, "--note", "-", "--state", b.state], { input: text, encoding: "utf8", env: Object.assign({}, process.env, { BOARD_TEST: "1", BOARD_NOW: "2026-01-05T10:00:00Z" }) }).stdout.trimEnd();
+  const go = (anchor, text) => spawnSync(process.execPath, [SELF, ...commentArgs(b, anchor, text)], { encoding: "utf8", env: Object.assign({}, process.env, { BOARD_TEST: "1", BOARD_NOW: "2026-01-05T10:00:00Z" }) }).stdout.trimEnd();
   const deep = "#card-sample-card > div:nth-of-type(8) > div:nth-of-type(1) > pre:nth-of-type(1)";
   assert.match(go(deep, "do it now"), /^sample-card  ""  "do it now"/);
   go(deep, "do it now");
