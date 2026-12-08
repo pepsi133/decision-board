@@ -54,6 +54,16 @@ sys.exit(helper.main(sys.argv[2:]))
 """
 
 
+def helper_argv(helper=HELPER):
+    """The words that start the helper in a child that works with each kind of host.
+
+    A system that can show no window refuses each entry that asks first, also in a dry run. There the child
+    loads the helper with a window, so that a test of the entries needs no particular host. The product rule
+    that a system with no window opens nothing has its own tests (NoWindowTest) and is not changed here.
+    """
+    return [sys.executable, "-I", helper] if WINDOW else [sys.executable, "-I", "-c", WITH_WINDOW, helper]
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         # The temp root is resolved, because on macOS /var is a link to /private/var and the helper reports resolved paths.
@@ -82,10 +92,7 @@ class Case(unittest.TestCase):
                     BOARD_LAUNCHER_DRY_RUN="1")
         full.pop("WSL_DISTRO_NAME", None)
         full.update(env or {})
-        # A system that can show no window refuses each entry that asks first, also in a dry run.
-        # There the call loads the helper with a window, so that the same tests run on each system.
-        helper = [HELPER] if WINDOW else ["-c", WITH_WINDOW, HELPER]
-        done = subprocess.run([sys.executable, "-I", *helper, *args], capture_output=True, text=True, env=full, timeout=20,
+        done = subprocess.run([*helper_argv(), *args], capture_output=True, text=True, env=full, timeout=20,
                               stdin=subprocess.DEVNULL)
         self.state = Path(state)
         return done.returncode, json.loads(done.stdout) if done.stdout.strip().startswith("{") else done.stdout
@@ -541,7 +548,7 @@ class TerminalTest(Case):
                 saved.write_text(json.dumps(data))
                 saved.chmod(mode)
             copy.chmod(folder_mode)
-            done = subprocess.run([sys.executable, "-I", str(copy / "board_launcher.py"), "board-launcher://tmux/demo"],
+            done = subprocess.run([*helper_argv(str(copy / "board_launcher.py")), "board-launcher://tmux/demo"],
                                   capture_output=True, text=True, env=dict(env, XDG_STATE_HOME=tempfile.mkdtemp(dir=self.tmp.name)))
             reply = json.loads(done.stdout)
             return reply["argv"][0] if reply["state"] == "ok" else reply["state"]
@@ -563,7 +570,7 @@ class TerminalTest(Case):
         (copy / "json.py").write_text("import sys\nprint('SHADOW')\nsys.exit(7)\n")
         env = dict(os.environ, BOARD_LAUNCHER_CONFIG=str(self.config), BOARD_LAUNCHER_DRY_RUN="1",
                    XDG_STATE_HOME=tempfile.mkdtemp(dir=self.tmp.name), PYTHONPATH=str(copy))
-        done = subprocess.run([sys.executable, "-I", str(copy / "board_launcher.py"), "board-launcher://tmux/demo"],
+        done = subprocess.run([*helper_argv(str(copy / "board_launcher.py")), "board-launcher://tmux/demo"],
                               capture_output=True, text=True, env=env)
         self.assertEqual((done.returncode, "SHADOW" in done.stdout), (0, False), done.stdout + done.stderr)
         # The tab starts the helper again, and that start is isolated too.
@@ -1400,7 +1407,7 @@ class LimitTest(Case):
     def run_helper(self, *args, helper=HELPER):
         env = dict(os.environ, BOARD_LAUNCHER_CONFIG=str(self.config), BOARD_LAUNCHER_DRY_RUN="1",
                    XDG_STATE_HOME=tempfile.mkdtemp(dir=self.tmp.name))
-        done = subprocess.run([sys.executable, "-I", helper, *args], capture_output=True, text=True, env=env, timeout=20,
+        done = subprocess.run([*helper_argv(helper), *args], capture_output=True, text=True, env=env, timeout=20,
                               stdin=subprocess.DEVNULL)
         self.assertNotIn("Traceback", done.stdout + done.stderr)
         self.assertEqual(done.stderr, "")
