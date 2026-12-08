@@ -9,12 +9,11 @@ and what closed today. Use `--closed-before <date 30 days ago>` only on a board 
 An answer stays in `.board/decisions.md` either way, and `.board/purged/` keeps a copy of every card and row.
 
 1. Dump `responses` and `batches` with versions.
-2. Run `node S purge --closed-before <today> --dump .board/dump --reply -` with the replies of step 1 on
-   stdin; `--ids <id>...` in place of `--closed-before` takes the named cards off even when open. Pass each array
+2. Run `node S purge --closed-before <today> --dump .board/dump --reply .board/reply.txt` with the replies of step 1 written to that file with your file tool; `--ids <id>...` in place of `--closed-before` takes the named cards off even when open. Pass each array
    (confirm after the last one). The purge prints its deletes in batches of up to 50 writes: pass every batch. It first
    copies every card and row to `.board/purged/`; the cards stay in the state until `adopt` sees them gone.
 3. Run `rm -rf .board/dump`, dump `cards` with versions (`P2`), then
-   `node S adopt cards --dump .board/dump --dumped --reply -` with that reply on stdin, and pass its array if it prints one. Without
+   `node S adopt cards --dump .board/dump --dumped --reply .board/reply.txt` with that reply written to the file, and pass its array if it prints one. Without
    this step the purged cards stay in the state, off the board.
 4. If a purge write is refused or its reply lost, do what the `if refused:` or `if the reply is lost:` lines under
    that array say, in order: the purge first, then `cards`. If adopt stops and names a card, the operator changed

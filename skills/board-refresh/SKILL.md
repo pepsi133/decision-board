@@ -16,7 +16,7 @@ description: Refresh the cards of a decision board from outside sources, such as
    default (`gh issue list` returns 30 rows and states no total) needs its own limit flag, or a short
    fetch closes cards. Rows stay as fetched: every change goes through the map or an override. A source that
    cannot be read is left out of that `sync` run; never sync it from an empty file. Mark it with
-   `node S failed <source> --reason "<why>"` and pass the array: the board then names the source, and
+   `node S failed <source> --reason '<why>'` and pass the array: the board then names the source, and
    its cards stay. `references/triage.md` of the decision-board skill has the rules.
 2. **Write the map** (next section), with the `id` of each entry of `tags` and `priorities` in
    `.board/config.merged.json`. Run `node S check` first only when that file does not exist.

@@ -35,9 +35,9 @@ gone: you only cannot see their items now.
 
 1. Leave the source out of that `sync` run. Never sync it from an empty or a partial file: `sync --source`
    closes every card of the source that the file lacks.
-2. Run `node S failed <source> --reason "<why>"` and pass the array. `<source>` is the word you give to
+2. Run `node S failed <source> --reason '<why>'` and pass the array. `<source>` is the word you give to
    `sync --source`. You can name several sources. The reason is one short line, at most 200 characters,
-   for example `HTTP 503 from the tracker`. Never put a token, a password or a private address in it.
+   in your own words, for example `HTTP 503 from the tracker`. Never put a token, a password or a private address in it.
 3. Sync the other sources as usual.
 
 The board then shows one bar at the top with a line for each failed source: its name, the time of the
