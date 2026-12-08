@@ -1,5 +1,7 @@
 # Data model
 
+This file holds the config, the access rules and the documents. The fields and the format of a card are in `references/cards.md`.
+
 ## Access rules
 
 Publish the page with these `capabilities`:

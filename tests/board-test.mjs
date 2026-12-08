@@ -1765,7 +1765,7 @@ ok("check: a group that names an unknown tag or priority gets a note, not a prob
   assert.ok(r.lines.includes('note: config groups: x matches priority "urgent" that is not in priorities'), r.text);
   assert.ok(!r.lines.some((l) => l.startsWith("problem:")), r.text);
   cfgOf(b, (c) => { delete c.groups; c.tags = [{ id: "cost" }]; });
-  assert.ok(cmd(b, "check").lines.includes('note: config groups: alerts matches tag "alert" that is not in tags'));
+  assert.ok(!cmd(b, "check").lines.some((l) => l.startsWith("note: config groups:")), "the default groups give no note on a board with its own tags");
 });
 ok("check: controls and people are checked; groups stay in the entries-kept list", () => {
   const b = fresh();

@@ -1,6 +1,6 @@
 ---
 name: board-refresh
-description: Refresh the cards of a decision board from outside sources, such as an issue tracker, a mail folder or a chat export. Use when the operator wants open items of a source shown as cards, when you refresh a board from those sources, or when you look for an item that two sources share. A script maps saved rows to a card file for the sync command of the decision-board skill; it fetches nothing itself.
+description: Refresh decision board cards from outside sources such as an issue tracker, a mail folder or a chat export. Use when you refresh a board from such sources, show their open items as cards, or look for an item that two sources share. A script maps saved rows; it fetches nothing.
 ---
 
 # Board refresh

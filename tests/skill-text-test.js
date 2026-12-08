@@ -199,6 +199,19 @@ ok("references tell the agent about results, the status guide and the comments c
   assert.deepEqual(JSON.parse(block).comments, {});
   assert.ok(read(REF, "build.md").includes("node S check --url URL"));
 });
+ok("each skill description names its conditions in at most 300 characters", () => {
+  for (const [dir, words] of [[SKILL, ["Use when you need a decision", "clean up old cards"]], [path.join(ROOT, "skills", "board-refresh"), ["Use when you refresh a board"]]]) {
+    const d = /^description: (.*)$/m.exec(read(dir, "SKILL.md"))[1];
+    assert.ok(d.length <= 300, dir + " " + d.length);
+    for (const w of words) assert.ok(d.includes(w), w);
+  }
+});
+ok("data-model.md points to cards.md for the card format; build.md presents the withheld page source as the normal case", () => {
+  assert.ok(read(REF, "data-model.md").includes("The fields and the format of a card are in `references/cards.md`"));
+  const b = read(REF, "build.md").replace(/\s+/g, " ");
+  assert.ok(b.includes("that is the normal path, not a rare case") && b.includes("is a normal step of each republish"));
+  assert.ok(!b.includes("If it names no saved file"));
+});
 ok("guide-html.md says that a link of a guide follows link_hosts", () => {
   const h = read(REF, "guide-html.md").replace(/\s+/g, " ");
   assert.ok(h.includes("`#` target or an `https:` host on the config list `link_hosts`") && h.includes("`guide` scans the `a` tags and refuses a guide with such a link"));

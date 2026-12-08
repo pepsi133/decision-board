@@ -2138,8 +2138,9 @@ function cmdCheck(a, out) {
     const slow = [];
     checkHits(x, ck.checks, slow).forEach((h) => (slow.includes(h) ? errs.push(`card ${qid(x.id)}: ${h}`) : log(`note: card ${qid(x.id)}: ${h}`)));
   });
-  // A group that names a tag or a priority the config does not have: valid, but it never takes a card.
-  for (const g of P.cfg.groups) for (const m of g.match) {
+  // A group that names a tag or a priority the config does not have: valid, but it never takes a card. The default
+  // groups are not checked: a board that sets its own tags keeps them without a note on each check.
+  if (Object.hasOwn(r.load.src, "groups")) for (const g of P.cfg.groups) for (const m of g.match) {
     for (const x of m.tags || []) if (!P.cfg.tags.some((t) => t.id === x)) log(`note: config groups: ${g.id} matches tag ${q(x)} that is not in tags`);
     for (const x of m.priority || []) if (!P.cfg.priorities.some((p) => p.id === x)) log(`note: config groups: ${g.id} matches priority ${q(x)} that is not in priorities`);
   }

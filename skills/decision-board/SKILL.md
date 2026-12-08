@@ -1,6 +1,6 @@
 ---
 name: decision-board
-description: Run a decision board, a private claude.ai artifact with a database where an agent posts cards and guides and the operator answers from a phone. Use when an agent needs a decision or an action from an operator who is away from the terminal, when you build a board, post, change or close cards, post guides, watch for, read and handle the answers, or clean up old cards.
+description: Run a decision board, a private claude.ai artifact where an agent posts cards and guides and an away operator answers from a phone. Use when you need a decision or action from the operator, or to build a board, post, change or close cards and guides, read answers, or clean up old cards.
 ---
 
 # Decision board
