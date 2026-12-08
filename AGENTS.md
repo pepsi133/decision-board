@@ -15,12 +15,13 @@ The plugin sits at the repository root. The repository root is the plugin root.
 
 ```
 .claude-plugin/plugin.json   the plugin manifest
+.claude-plugin/marketplace.json   the marketplace file, so the repository installs on its own
 skills/decision-board/       the main skill: SKILL.md, the page, the script, the references
 skills/board-refresh/        the second skill: cards from outside sources
 launcher/                    the optional helper program behind launch keys, with its tests
 docs/                        how the parts fit together
 tests/                       node tests of the page logic and the scripts
-scripts/validate-plugin.py   the structure check of the manifest, the skills and the roadmap files
+scripts/validate-plugin.py   the structure check of the manifest, the marketplace file, the skills and the roadmap files
 roadmap/backlog/             ideas that are not built
 .github/workflows/tests.yml  the check and the tests in CI
 .githooks/pre-push           a hook that asks before a push

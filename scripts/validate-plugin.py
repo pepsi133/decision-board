@@ -4,6 +4,9 @@
 Checks:
 - .claude-plugin/plugin.json parses, has name, description and version, and its name is
   decision-board.
+- .claude-plugin/marketplace.json parses, has name, owner.name and a plugins list, and lists one
+  entry named decision-board with a source. The entry sets no version, because plugin.json wins
+  over it and the two would drift.
 - Each skills/<name>/SKILL.md has frontmatter with name and description. The name equals the
   folder name and is kebab-case. The description is not empty and has at most 1024 characters.
 - Each file under commands/ and agents/ is Markdown with frontmatter. The loader skips every
@@ -66,6 +69,39 @@ def check_manifest(root: Path) -> list[str]:
             out.append(f"{rel}: missing or empty required field '{key}'")
     if isinstance(data.get("name"), str) and data["name"] != PLUGIN_NAME:
         out.append(f"{rel}: 'name' is '{data['name']}', must be '{PLUGIN_NAME}'")
+    return out
+
+
+def check_marketplace(root: Path) -> list[str]:
+    rel = ".claude-plugin/marketplace.json"
+    path = root / rel
+    if not path.is_file():
+        return [f"{rel}: file not found"]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f"{rel}: invalid JSON: {exc}"]
+    if not isinstance(data, dict):
+        return [f"{rel}: top-level JSON value must be an object"]
+    out = []
+    if not isinstance(data.get("name"), str) or not data["name"].strip():
+        out.append(f"{rel}: missing or empty required field 'name'")
+    owner = data.get("owner")
+    if not isinstance(owner, dict) or not isinstance(owner.get("name"), str) or not owner["name"].strip():
+        out.append(f"{rel}: 'owner' must be an object with a non-empty 'name'")
+    plugins = data.get("plugins")
+    if not isinstance(plugins, list) or not plugins:
+        out.append(f"{rel}: 'plugins' must be a non-empty list")
+        return out
+    entries = [p for p in plugins if isinstance(p, dict) and p.get("name") == PLUGIN_NAME]
+    if len(entries) != 1:
+        out.append(f"{rel}: 'plugins' must hold exactly one entry named '{PLUGIN_NAME}'")
+        return out
+    entry = entries[0]
+    if not isinstance(entry.get("source"), str) or not entry["source"].strip():
+        out.append(f"{rel}: the '{PLUGIN_NAME}' entry has no 'source'")
+    if "version" in entry:
+        out.append(f"{rel}: the '{PLUGIN_NAME}' entry sets 'version'; leave it to plugin.json")
     return out
 
 
@@ -138,12 +174,12 @@ def check_roadmap(root: Path) -> list[str]:
 
 def main(argv: list[str]) -> int:
     root = Path(argv[1]).resolve() if len(argv) > 1 else Path(__file__).resolve().parent.parent
-    problems = check_manifest(root) + check_skills(root) + check_components(root) + check_roadmap(root)
+    problems = check_manifest(root) + check_marketplace(root) + check_skills(root) + check_components(root) + check_roadmap(root)
     for line in problems:
         print(line)
     if problems:
         return 1
-    print("ok: manifest, skills and roadmap files pass the structure check")
+    print("ok: manifest, marketplace file, skills and roadmap files pass the structure check")
     return 0
 
 

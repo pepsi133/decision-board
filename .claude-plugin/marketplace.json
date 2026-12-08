@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "decision-board",
+  "description": "A marketplace with one plugin: the decision board, a private claude.ai artifact where an agent posts cards and the operator answers.",
+  "owner": {
+    "name": "pepsi133",
+    "url": "https://github.com/pepsi133"
+  },
+  "plugins": [
+    {
+      "name": "decision-board",
+      "source": "./",
+      "description": "Build and run a decision board, a private claude.ai artifact with a database, where an agent posts questions, actions and reference pages and the operator answers from a phone or a browser."
+    }
+  ]
+}

@@ -16,8 +16,11 @@ ignores it. Sharing a board, its configuration, its rules or its people list acr
 
 ## Start a board
 
-1. Add the skill-bazaar marketplace with `claude plugin marketplace add pepsi133/skill-bazaar`. Then
-   install the plugin with `claude plugin install decision-board@skill-bazaar`.
+1. Install the plugin by one of two routes. Directly from this repository, which is a marketplace of
+   its own: `claude plugin marketplace add pepsi133/decision-board`, then
+   `claude plugin install decision-board@decision-board`. Or through the skill-bazaar marketplace:
+   `claude plugin marketplace add pepsi133/skill-bazaar`, then
+   `claude plugin install decision-board@skill-bazaar`.
 2. Ask the agent to build a decision board. It follows `skills/decision-board/SKILL.md`: it
    writes the config (a title of its own is required), and publishes the page as a private artifact titled `<title> [DB]`
    with access rules. The config also holds the hosts that card links may point to, and the tabs if you want more than All. Private settings that
@@ -98,11 +101,12 @@ The agent needs only `skills/` while it runs a board:
   is its manual, `launcher/helper/` holds the helper, the example configuration and the install
   and uninstall scripts, and `launcher/tests/` holds its Python tests.
 
-The plugin sits at the root of this repository, so `.claude-plugin/plugin.json` is at the root too.
+The plugin sits at the root of this repository, so `.claude-plugin/plugin.json` is at the root too. `.claude-plugin/marketplace.json` lists
+the plugin with the source `./`, so the repository installs on its own.
 The other files serve the repository, not the board:
 
 - `AGENTS.md`: the rules for an agent that works in this repository.
-- `scripts/validate-plugin.py`: the structure check of the manifest, the skills and the roadmap files.
+- `scripts/validate-plugin.py`: the structure check of the manifest, the marketplace file, the skills and the roadmap files.
 - `.github/workflows/tests.yml`: the same check and the tests, on each pull request and each push to `main`.
 - `.githooks/pre-push`: a hook that asks before a push.
 - `roadmap/backlog/`: ideas that are not built.
