@@ -62,6 +62,9 @@ NOTE_INTERVAL = 30.0
 # shows no window, so it cannot suppress the window of a real failure that comes after it.
 DRY_NOTE = "dry-run"
 ASK_SECONDS = 30
+# The most characters of the command and the folder in the question window. A longer entry does not open, because the
+# window would have to cut it.
+SHOWN_LIMIT = 1000
 # A question that got Cancel or no answer stops the next question for that name for ASK_INTERVAL seconds.
 # The ceiling counts each name by itself: after ASK_CEILING such questions for one name in ASK_WINDOW
 # seconds, that name gets no question. Three permits a Cancel by mistake and two more tries.
@@ -648,6 +651,20 @@ def tab_command(cfg, action, target):
     raise Refused("bad name")
 
 
+def run_words(cfg, action, target):
+    """What an entry runs: (the words of the command, its folder or None). The one source for the launch, the approval and the question.
+
+    A tab entry gives the command that runs inside the tab. An ide entry gives the command that the
+    helper starts itself. The question window shows these words, and no other code builds them.
+    """
+    entry = lookup(cfg, action, target)
+    if action == "ide":
+        if not cfg["ide_command"]:
+            raise Failed("configuration: ide_command is missing")
+        return cfg["ide_command"] + [entry["path"]], None
+    return tab_command(cfg, action, target)
+
+
 def approval(cfg, action, target):
     """The approval of one tab entry: "sha256:" and the hash of everything that decides what the tab runs.
 
@@ -724,6 +741,8 @@ def describe(cfg):
     terminal = cfg["terminal"]
     lines = lines or ["The configuration has no entry."]
     lines.append("terminal: %s" % (terminal if isinstance(terminal, str) else json.dumps(terminal["argv"]) if terminal else "-"))
+    if cfg["wt_path"]:
+        lines.append("wt_path: %s" % json.dumps(cfg["wt_path"]))
     return lines
 
 
@@ -807,6 +826,13 @@ def check():
         cfg, status = None, 1
     if cfg is not None:
         print("\n".join(describe(cfg)))
+        for action in ACTIONS:
+            for name in sorted(cfg[action]):
+                try:
+                    question_text(cfg, action, name)
+                except Failed as why:
+                    if action != "ide" or cfg["ide_command"]:
+                        print("too long: %s" % plain(why, 400))
         found = problems(cfg)
         for kind_, entry, detail in found:
             if kind_ == "folder":
@@ -836,19 +862,27 @@ def test_link(cfg):
     return "board-launcher://" + able[0] if able else ""
 
 
+def custom_terminal(cfg):
+    """The words of a custom terminal that start before the helper call, or [] for a preset. launch_command and the question use it."""
+    terminal = cfg["terminal"]
+    return list(terminal["argv"]) if isinstance(terminal, dict) else []
+
+
+def wt_program(cfg):
+    """The wt.exe that a windows-terminal launch starts: wt_path of the configuration, else the saved path or PATH. Or None."""
+    return cfg["wt_path"] or windows_program("wt.exe", "wt_path")
+
+
 def launch_command(cfg, action, target):
     """The command that the helper starts when the operating system passes a URL."""
-    entry = lookup(cfg, action, target)
     if action == "ide":
-        if not cfg["ide_command"]:
-            raise Failed("configuration: ide_command is missing")
-        return cfg["ide_command"] + [entry["path"]]
+        return run_words(cfg, action, target)[0]
     # The tab starts this helper again with the two names and the approval of the entry. The real command
     # never crosses the terminal program's own command line, and the second call runs only the entry that this call read.
     again = [sys.executable or "python3", "-I", os.path.abspath(__file__), "--run", action, target, approval(cfg, action, target)]
     terminal = cfg["terminal"]
     if terminal == "windows-terminal":
-        wt = cfg["wt_path"] or windows_program("wt.exe", "wt_path")
+        wt = wt_program(cfg)
         if not wt:
             unsafe = saved_install()[1]
             why = " The file install.json beside the helper was not read: %s." % unsafe if unsafe else ""
@@ -862,7 +896,7 @@ def launch_command(cfg, action, target):
     if terminal == "iterm":
         return ["osascript", "-e", ITERM_SCRIPT, " ".join(shlex.quote(w) for w in again)]
     if isinstance(terminal, dict):
-        return terminal["argv"] + again
+        return custom_terminal(cfg) + again
     raise Failed("configuration: terminal is missing")
 
 
@@ -1065,8 +1099,51 @@ def dialog(message, ask):
     return ANSWER_OK if printed == b"OK" else ANSWER_TIMEOUT if printed == b"TIMEOUT" else ANSWER_CANCEL
 
 
-def confirmed(action, target, slots=lambda: None):
-    """Asks the operator before a launch of an entry whose confirm is on. One question at a time.
+def quoted(word):
+    """One word as a JSON string: quotes around it, a backslash before each quote and backslash, and an escape for each
+    control character and for each character outside ASCII. So no word hides a space, a line break, a bidirectional
+    override, a zero-width character or a look-alike letter, and each word ends at its closing quote."""
+    return json.dumps(word)
+
+
+def question_text(cfg, action, target):
+    """The text of the question window, built from run_words, the same words that the launch and the approval use.
+
+    Raises Failed when the command is longer than SHOWN_LIMIT characters: a window that hides the end of a
+    command is no basis for a yes, so such an entry does not open.
+    """
+    def listed(words):
+        return "[%s]" % ", ".join(quoted(w) for w in words)
+
+    argv, cwd = run_words(cfg, action, target)
+    lines = []
+    if action == "ide":
+        lines.append("It starts this program at once, with no terminal tab. Each word is a JSON string:\n" + listed(argv))
+    else:
+        # A custom terminal runs before the tab. It is the one list that launch_command puts in front of the helper call.
+        if custom_terminal(cfg):
+            lines.append("First it starts this terminal program, which then runs the helper in a new tab. Each word is a JSON string:\n"
+                         + listed(custom_terminal(cfg)))
+        if argv:
+            lines.append("The tab runs this command through your login shell. Each word is a JSON string:\n" + listed(argv))
+        else:
+            lines.append("The tab opens your login shell.")
+        # A wt_path of the configuration decides which program starts, so it shows. A path from the install file or PATH is not in the configuration.
+        if cfg["terminal"] == "windows-terminal" and cfg["wt_path"]:
+            lines.append("Windows Terminal program: %s" % quoted(wt_program(cfg)))
+        if cfg["terminal"] == "windows-terminal" and cfg["wsl_distro"]:
+            lines.append("WSL distribution: %s" % quoted(cfg["wsl_distro"]))
+    if cwd:
+        lines.append("Folder: %s" % quoted(cwd))
+    what = "\n".join(lines)
+    if len(what) > SHOWN_LIMIT:
+        raise Failed("the command of %s/%s is longer than %d characters, so the confirm window cannot show all of it and the entry does not open. Shorten the entry" % (
+            action, target, SHOWN_LIMIT))
+    return "A link asks to open %s/%s on this computer.\nThe sender of the link is not known.\n%s\nOpen it?" % (action, target, what)
+
+
+def confirmed(action, target, message, slots=lambda: None):
+    """Asks the operator before a launch of an entry. One question at a time. `message` is the text of question_text.
 
     Returns the answer of dialog(): ANSWER_OK, ANSWER_CANCEL or ANSWER_TIMEOUT. An answer that is not OK takes the question slot of the name and one slot of each ceiling.
     `slots` takes the launch slots. It runs with the lock of the question held, so a request
@@ -1089,7 +1166,7 @@ def confirmed(action, target, slots=lambda: None):
         # A second look with the lock held: the question before this one can have ended a moment ago.
         question_free(action, target)
         slots()
-        reply = dialog("A link asks to open %s/%s on this computer.\nThe sender of the link is not known.\nOpen it?" % (action, target), True)
+        reply = dialog(message, True)
         if reply in DECLINED:
             question_declined(action, target)
     if reply is None:
@@ -1226,6 +1303,12 @@ def from_url(args):
     if not has_window():
         raise Failed("no confirm window is possible on this system, so no entry can open here. Use Windows with WSL or macOS")
     try:
+        # The window text comes from the words that run. An entry that the window cannot show in full does not open.
+        message = question_text(cfg, action, target)
+    except Failed as why:
+        why.note = "Could not open %s/%s.\n%s" % (action, target, plain(why, 400))
+        raise
+    try:
         # A launch that the log cannot record does not start, and a dry run reports the same error.
         log_ready()
         if dry:
@@ -1242,7 +1325,7 @@ def from_url(args):
         except NoState as why:
             why.note = "Could not open %s/%s.\n%s" % (action, target, plain(why))
             raise
-        return action, target, argv
+        return action, target, argv, message
     def slots():
         if not take_slots(("last.%s.%s" % (action, target), NAME_INTERVAL), ("last", MIN_INTERVAL)):
             why = Refused("too fast")
@@ -1254,7 +1337,7 @@ def from_url(args):
         # A name whose question is stopped, and a request that finds a question open, take no
         # launch slot, so they cannot hold the slot of all names.
         question_free(action, target)
-        reply = confirmed(action, target, slots)
+        reply = confirmed(action, target, message, slots)
         declined = reply != ANSWER_OK
     except NoState as why:
         why.note = "Could not open %s/%s.\n%s" % (action, target, plain(why))
@@ -1270,7 +1353,7 @@ def from_url(args):
     except Failed as why:
         why.note = "Could not open %s/%s.\n%s" % (action, target, plain(why))
         raise
-    return action, target, argv
+    return action, target, argv, message
 
 
 def run_in_tab(args):
@@ -1376,8 +1459,8 @@ def main(args):
         if args[:1] == ["--run"]:
             argv, cwd = run_in_tab(args[1:])
             return answer("ok", "dry run", argv=argv, cwd=cwd)
-        action, target, argv = from_url(args)
-        return answer("ok", "started", **({"argv": argv} if dry else {}))
+        action, target, argv, message = from_url(args)
+        return answer("ok", "started", **({"argv": argv, "question": message} if dry else {}))
     except Refused as why:
         # The input is not trusted. The log keeps the two names only when they passed the name rule,
         # and the length of every other input, never its text.

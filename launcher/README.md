@@ -153,7 +153,59 @@ rights or an agent. A plain `term` entry opens a login shell in a focused tab, s
 you type goes there. An `ide` entry counts too, because an IDE that opens a folder can run code from
 that folder. Any web page can open a `board-launcher://` link, and with "Always allow" in the browser
 only the confirm window stands between the page and the entry. The words of `terminal.argv` run for
-every `term` entry, so that setting is a command of yours.
+every tab entry (`term`, `tmux`, `ssh` and `agent`), so that setting is a command of yours, and the window lists them.
+
+### What the confirm window shows
+
+The window names the entry and everything that the helper starts for it, for every kind: `term` (with its
+`argv`), `tmux`, `ssh`, `agent` and `ide`, on Windows and on macOS. For example, for an `agent` entry with
+the preset terminal:
+
+```text
+A link asks to open agent/sample-project on this computer.
+The sender of the link is not known.
+The tab runs this command through your login shell. Each word is a JSON string:
+["claude", "--continue"]
+Folder: "/home/user"
+Open it?
+```
+
+- **One source.** The words of the entry come from `run_words`, which builds the command of the tab and the
+  command that the helper starts for `ide`. A custom `terminal.argv` comes from `custom_terminal`, which
+  `launch_command` also puts in front of the helper call. The text of the window is built from these functions and
+  from no other code. A `term` entry with no `argv` says that the tab opens your login shell. An `ide` entry says that
+  the program starts at once, with no terminal tab.
+- **Custom terminal.** With `"terminal": {"argv": [...]}`, the terminal program runs on every OK, so the window lists its words
+  first, under "First it starts this terminal program". The helper adds its own call (the Python program, the helper
+  path, `--run`, the two names and the approval) after those words, and the window does not repeat it.
+- **Windows Terminal program and distribution.** With the terminal `windows-terminal` and `wt_path` set, the window adds
+  `Windows Terminal program: "<path>"`, because the configuration then decides which program starts on OK. It comes from
+  `wt_program`, which `launch_command` also uses for its first word. A `wt.exe` that the install script saved or
+  that `PATH` finds is not chosen by the configuration, so the window does not show it. With `wsl_distro` set, the window adds
+  `WSL distribution: "<name>"`, because it decides which Linux system runs the words. The window does not show the name of a
+  preset terminal: the preset runs fixed words, and the approval hash covers the terminal values. `--check` prints `terminal`,
+  and `wt_path` when it is set.
+- **Quoting.** Each word is a JSON string in quotes, so the end of a word is clear: a quote or a backslash inside a word shows
+  with a backslash, and a space stays inside the quotes. A line break, a tab and a carriage return show as `\n`, `\t` and `\r`.
+  The other control characters, DEL, a bidirectional override, a zero-width character and every character
+  outside ASCII show as a `\uXXXX` escape, so a look-alike letter, for example a Cyrillic `a`, cannot pass for a
+  Latin one. The window text has printable ASCII and its own line breaks only. A path with a letter such as `ł` shows with the escape.
+- **Length.** The lines between "The sender of the link is not known." and "Open it?" (the terminal words, the command, the
+  distribution and the folder, with their sentences, after escaping) have at most 1000 characters. That leaves about 900
+  characters for one plain ASCII word with a preset terminal, and less with a custom terminal; a non-ASCII character takes 6.
+  A longer entry does not open, and the window never cuts it: the link shows a message that says so, and `--check`
+  prints a line that starts with `too long:` (its exit status stays 0). Shorten the entry, for example with a script that has a short path.
+- **Approval.** For the tab kinds, the approval hash covers the shown words, the folder and the terminal values, and the tab
+  starts nothing when its own read of the configuration gives another hash. An `ide` entry has no approval hash: it
+  needs none, because the same call reads the configuration once, shows the text and starts the program from the same words, with no second read.
+- **Window program.** The text reaches the window as data: on macOS it is the word after the fixed script in the
+  `osascript` call (`osascript -e <script> <text>`), and on Windows it goes through the environment to PowerShell. No
+  quoting rule of AppleScript or PowerShell applies to it.
+- **Dry run.** `BOARD_LAUNCHER_DRY_RUN=1` puts the text of the window in the field `question` of its reply and shows no window.
+- **What the shown words cannot say.** The window shows the words exactly, but files of yours can change what they do:
+  the profile of your login shell (a function with the name of the program, a changed `PATH`, a `cd`),
+  `~/.ssh/config` (`ProxyCommand`, `RemoteCommand`, `LocalCommand`), and `tmux new-session -A`, which joins a
+  session that already runs and that does whatever it already does. Keep those files under your own control.
 
 A command in a tab starts through your login shell, so that it finds the same `PATH` as your terminal.
 The helper uses `SHELL` only when it is the full path of `bash`, `zsh`, `sh`, `dash` or `ksh` in
@@ -516,6 +568,7 @@ entry.
 - After you tick "Always allow" for a board, each page on the address of that board can open a
   listed name without a question from Chrome. A program on your computer can do that at any time.
 - The protection is the list that you own, and the confirm window. Read `--check` after each change.
+- The confirm window shows the words that run. A login shell profile, `~/.ssh/config` and `tmux -A` (it joins an existing session) can change what those words do. See "What the confirm window shows".
 - Each question ceiling is a denial that a caller can trigger. See the list above.
 - On Windows, `%NAME%` in a link is replaced by the value of that environment variable before the
   helper reads the link. So the helper can see and log text from the environment in place of the
@@ -710,7 +763,7 @@ The tests call the helper with `BOARD_LAUNCHER_DRY_RUN=1`, so nothing starts. A 
 from that variable in the environment of the helper, writes the log line `dry-run <action>/<name>` in
 place of `ok <action>/<name>`, and takes no launch slot and no question slot, so it is never refused
 as too fast. A dry run also takes no slot of the message windows and shows no window. Its reply has
-`"note": "dry-run"` and the text of the window. A dry run reports the same error as a launch for a
+`"note": "dry-run"` and the text of the window. A launch that would be allowed has the field `question`, the text of its confirm window. A dry run reports the same error as a launch for a
 configuration error, a system that can show no window, a state folder or a state file that cannot
 be used, and a missing folder of `--run`. It does not try the window and the terminal program. The tests of the slots run the helper in the test
 process with the start replaced. Each test sets `HOME`, `XDG_STATE_HOME` and

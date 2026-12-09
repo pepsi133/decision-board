@@ -51,7 +51,7 @@ the keys of an answered card without a reason.
 - A click opens a new tab, and the browser asks whether it can open the helper. Chrome usually offers
   a tick box such as "Always allow", and does not ask again after the operator accepts it. Some setups
   ask on each click. Both are normal. After that the helper shows its own confirm window, for every
-  entry, without exception. The operator
+  entry, without exception, and it shows the command that the entry runs. The operator
   clicks OK there. Say in the card that a click leads to that question.
 - Each artifact has its own frame address. The browser stores the choice to not ask again for that
   address, so the choice for one board does not cover another artifact.

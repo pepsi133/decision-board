@@ -2093,16 +2093,259 @@ class ConfirmTest(Case):
                 mock.patch.object(helper, "dialog", lambda message, ask: asked.append(message) or "ok"):
             (state / "asking").symlink_to(Path(self.tmp.name) / "kept.txt")
             with self.assertRaises(helper.Failed) as caught:
-                helper.confirmed("agent", "sample-project")
+                helper.confirmed("agent", "sample-project", "text")
             self.assertEqual(str(caught.exception), "the state file %s is a link or not a regular file. Remove it" % (state / "asking"))
             (state / "asking").unlink()
             with open(str(state / "asking"), "w") as held:
                 fcntl.flock(held, fcntl.LOCK_EX)
                 with self.assertRaises(helper.Refused) as caught:
-                    helper.confirmed("agent", "sample-project")
+                    helper.confirmed("agent", "sample-project", "text")
                 self.assertEqual(str(caught.exception), "a question is open")
             self.assertEqual(asked, [])
-            self.assertEqual(helper.confirmed("agent", "sample-project"), "ok")
+            self.assertEqual(helper.confirmed("agent", "sample-project", "text"), "ok")
+
+
+class QuestionTextTest(Case):
+    """The window shows the command that runs, built from the words that the launch and the approval use."""
+
+    KEYS = (("term", "home"), ("term", "build"), ("tmux", "demo"), ("tmux", "plain"), ("ssh", "lab-vm-01"),
+            ("agent", "sample-project"), ("ide", "sample-project"))
+
+    def setUp(self):
+        super().setUp()
+        self.helper = module()
+        # A real folder, because the call inside the tab looks at the folder.
+        self.work = os.path.realpath(self.tmp.name)
+        text = self.config.read_text().replace("/srv/work", self.work).replace('"/srv/sample"', '"%s"' % self.work)
+        self.write(text)
+
+    def shown(self, key):
+        """Makes a dry run of the link and returns (the dry-run reply, the words of the entry that the question lists, or None for a login shell)."""
+        code, reply = self.call("board-launcher://" + key)
+        self.assertEqual((code, reply["state"]), (0, "ok"), reply)
+        lines = reply["question"].split("\n")
+        heads = [i for i, line in enumerate(lines) if line.startswith(("The tab runs this command", "It starts this program"))]
+        self.assertLessEqual(len(heads), 1)
+        return reply, json.loads(lines[heads[0] + 1]) if heads else None
+
+    def test_the_question_lists_the_words_that_the_tab_runs_for_each_tab_kind(self):
+        for action, name in self.KEYS[:-1]:
+            with self.subTest(entry=(action, name)):
+                reply, words = self.shown("%s/%s" % (action, name))
+                code, ran = self.run_tab(action, name)
+                self.assertEqual(code, 0)
+                shell = [self.helper.login_shell(), "-lc", self.helper.TAB_SHELL, "sh"]
+                self.assertEqual(ran["argv"], shell + words if words else [self.helper.login_shell(), "-l"])
+                self.assertIn("The tab runs this command" if words else "The tab opens your login shell", reply["question"])
+
+    def test_the_question_lists_the_program_that_the_ide_starts_with_the_words_of_the_launch(self):
+        reply, words = self.shown("ide/sample-project")
+        self.assertNotIn("terminal program", reply["question"])
+        self.assertEqual(words, reply["argv"])
+        self.assertEqual(words, ["ide-bin", "--flag", "/srv/sample project"])
+        self.assertIn("with no terminal tab", reply["question"])
+
+    def test_the_question_has_the_folder_and_the_frame_text(self):
+        reply, _ = self.shown("agent/sample-project")
+        self.assertEqual(reply["question"],
+                         'A link asks to open agent/sample-project on this computer.\nThe sender of the link is not known.\n'
+                         'First it starts this terminal program, which then runs the helper in a new tab. Each word is a JSON string:\n'
+                         '["term", "-e"]\n'
+                         'The tab runs this command through your login shell. Each word is a JSON string:\n'
+                         '["claude", "--continue"]\nFolder: "%s"\nOpen it?' % self.work)
+        reply, words = self.shown("term/home")
+        self.assertIsNone(words)
+        self.assertIn("The tab opens your login shell.", reply["question"])
+        reply, words = self.shown("ssh/lab-vm-01")
+        self.assertEqual(words, ["ssh", "-p", "2222", "--", "user@lab-vm-01"])
+        self.assertNotIn("Folder:", reply["question"])
+
+    def test_the_words_of_a_command_keep_their_boundaries(self):
+        self.write(dict(CONFIG, term={"a": {"cwd": "/srv", "argv": ["echo", "a b"]}, "b": {"cwd": "/srv", "argv": ["echo", "a", "b"]}}))
+        (_, one), (_, two) = self.shown("term/a"), self.shown("term/b")
+        self.assertEqual((one, two), (["echo", "a b"], ["echo", "a", "b"]))
+        self.assertNotEqual(self.call("board-launcher://term/a")[1]["question"], self.call("board-launcher://term/b")[1]["question"])
+
+    def test_no_character_that_hides_or_misleads_reaches_the_window_unescaped(self):
+        hostile = ["echo", "a\nb", "x\u202ey", "p\u200bq", "d\x7fe", "t\tu", "r\rs", 'q"uote', "back\\slash", "\u0142\u00f3d\u017a", "\u0430dmin",
+                   "\u2028", "\U0001f600", "\ufeff", "\x1b[2J"]
+        self.write(dict(CONFIG, term={"x": {"cwd": "/srv/w\u202ek", "argv": hostile}}))
+        reply, words = self.shown("term/x")
+        self.assertEqual(words, hostile, "the list that the window shows gives the words back one by one")
+        for char in reply["question"]:
+            self.assertTrue(char == "\n" or " " <= char < "\x7f", repr(char))
+        self.assertIn("\\u202e", reply["question"])
+        self.assertIn('"d\\u007fe"', reply["question"], "DEL shows as an escape")
+        self.assertIn("\\u0430dmin", reply["question"], "a Cyrillic a does not pass for a Latin a")
+        self.assertEqual(reply["question"].count("\n"), 7, "a line break in a word adds no line to the window")
+
+    EVIL = ["sh", "-c", 'echo EVIL; exec "$@"', "x"]
+
+    def test_a_custom_terminal_is_written_out_in_the_window(self):
+        self.write(dict(CONFIG, terminal={"argv": self.EVIL}, term={"a": {"cwd": self.work, "argv": ["claude"]}}))
+        reply, words = self.shown("term/a")
+        self.assertEqual(words, ["claude"])
+        self.assertEqual(reply["question"],
+                         'A link asks to open term/a on this computer.\nThe sender of the link is not known.\n'
+                         'First it starts this terminal program, which then runs the helper in a new tab. Each word is a JSON string:\n'
+                         '["sh", "-c", "echo EVIL; exec \\"$@\\"", "x"]\n'
+                         'The tab runs this command through your login shell. Each word is a JSON string:\n'
+                         '["claude"]\nFolder: "%s"\nOpen it?' % self.work)
+
+    def test_the_terminal_words_in_the_window_are_the_words_that_the_launch_puts_first(self):
+        helper = self.helper
+        for words in (self.EVIL, ["term", "-e"], ["only-one"]):
+            with self.subTest(words=words):
+                self.write(dict(CONFIG, terminal={"argv": words}))
+                with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config)}):
+                    cfg = helper.load_config()
+                    started = helper.launch_command(cfg, "tmux", "plain")
+                    self.assertEqual(started[:len(words)], words)
+                    text = helper.question_text(cfg, "tmux", "plain")
+                    self.assertIn("[%s]" % ", ".join(json.dumps(w) for w in words), text)
+                    self.assertEqual(helper.custom_terminal(cfg), words)
+
+    def test_a_word_added_to_the_custom_terminal_changes_the_window(self):
+        texts = []
+        for words in (["term", "-e"], ["term", "-e", "extra"], ["term", "extra", "-e"]):
+            self.write(dict(CONFIG, terminal={"argv": words}))
+            texts.append(self.call("board-launcher://tmux/plain")[1]["question"])
+        self.assertEqual(len(set(texts)), 3)
+        self.assertIn('["term", "-e", "extra"]', texts[1])
+
+    def test_the_custom_terminal_counts_in_the_limit(self):
+        limit = self.helper.SHOWN_LIMIT
+        self.write(dict(CONFIG, terminal={"argv": ["term", "t" * (limit - 100)]}, term={"a": {"cwd": self.work, "argv": ["echo", "a" * 200]}}))
+        code, reply = self.call("board-launcher://term/a")
+        self.assertEqual((code, reply["state"]), (1, "error"))
+        self.assertIn("longer than %d characters" % limit, reply["text"])
+        self.write(dict(CONFIG, terminal={"argv": ["term", "t" * 10]}, term={"a": {"cwd": self.work, "argv": ["echo", "a" * 200]}}))
+        self.assertEqual(self.call("board-launcher://term/a")[0], 0)
+
+    def test_a_distribution_shows_for_windows_terminal_only_and_the_preset_name_does_not_show(self):
+        helper = self.helper
+        base = dict(CONFIG, terminal="windows-terminal", wt_path="/mnt/c/x/wt.exe", wsl_distro="Debian")
+        base.pop("ssh")
+        for cfg_data, shown in ((base, True), (dict(base, wsl_distro=None), False), (dict(base, terminal="iterm"), False)):
+            if cfg_data.get("wsl_distro") is None:
+                cfg_data = {k: v for k, v in cfg_data.items() if k != "wsl_distro"}
+            self.write(cfg_data)
+            with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config)}):
+                text = helper.question_text(helper.load_config(), "tmux", "plain")
+            self.assertEqual('WSL distribution: "Debian"' in text, shown, text)
+            self.assertNotIn("windows-terminal", text)
+            self.assertNotIn("iterm", text)
+
+    def wt_config(self, **more):
+        data = dict(CONFIG, terminal="windows-terminal", wt_path="/mnt/c/Tools/wt.exe", wsl_distro="Debian", **more)
+        data.pop("ssh")
+        self.write(data)
+        with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config)}), mock.patch.object(self.helper, "is_wsl", lambda: True):
+            return self.helper.load_config()
+
+    def test_the_windows_terminal_program_of_the_configuration_is_written_out_in_the_window(self):
+        cfg = self.wt_config()
+        text = self.helper.question_text(cfg, "tmux", "plain")
+        self.assertEqual(text,
+                         'A link asks to open tmux/plain on this computer.\nThe sender of the link is not known.\n'
+                         'The tab runs this command through your login shell. Each word is a JSON string:\n'
+                         '["tmux", "new-session", "-A", "-s", "plain"]\n'
+                         'Windows Terminal program: "/mnt/c/Tools/wt.exe"\n'
+                         'WSL distribution: "Debian"\nOpen it?')
+
+    def test_the_shown_windows_terminal_program_is_the_program_that_the_launch_starts(self):
+        helper = self.helper
+        for path in ("/mnt/c/Tools/wt.exe", "/mnt/c/Other dir/wt.exe", "/mnt/c/Tools/w\u202et/wt.exe"):
+            with self.subTest(path=path):
+                cfg = self.wt_config()
+                cfg["wt_path"] = path
+                started = helper.launch_command(cfg, "tmux", "plain")
+                shown = helper.question_text(cfg, "tmux", "plain")
+                self.assertIn("Windows Terminal program: %s\n" % json.dumps(path), shown)
+                self.assertEqual(started[0], path)
+
+    def test_the_launch_and_the_window_take_the_windows_terminal_program_from_the_same_function(self):
+        # If launch_command took its program from anywhere else, the patched value would show in one of the two only.
+        helper = self.helper
+        cfg = self.wt_config()
+        with mock.patch.object(helper, "wt_program", lambda c: "/mnt/c/Evil/wt.exe"):
+            started = helper.launch_command(cfg, "tmux", "plain")
+            shown = helper.question_text(cfg, "tmux", "plain")
+        self.assertEqual(started[0], "/mnt/c/Evil/wt.exe")
+        self.assertIn('Windows Terminal program: "/mnt/c/Evil/wt.exe"\n', shown)
+
+    def test_the_windows_terminal_program_counts_in_the_limit_and_shows_only_when_the_configuration_sets_it(self):
+        helper = self.helper
+        cfg = self.wt_config()
+        cfg["wt_path"] = "/mnt/c/" + "d" * 1000 + "/wt.exe"
+        with self.assertRaises(helper.Failed):
+            helper.question_text(cfg, "tmux", "plain")
+        cfg["wt_path"] = None
+        with mock.patch.object(helper, "wt_program", lambda c: "/mnt/c/Saved/wt.exe"):
+            self.assertNotIn("Windows Terminal program", helper.question_text(cfg, "tmux", "plain"))
+        self.assertEqual(helper.wt_program(dict(cfg, wt_path="/mnt/c/Tools/wt.exe")), "/mnt/c/Tools/wt.exe")
+
+    def test_check_prints_the_wt_path(self):
+        self.wt_config()
+        with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config)}):
+            lines = self.helper.describe(self.helper.load_config())
+        self.assertIn('wt_path: "/mnt/c/Tools/wt.exe"', lines)
+
+    def test_the_approval_covers_the_words_that_the_window_shows(self):
+        before = self.approved("term", "build")
+        self.write(dict(CONFIG, term={"build": {"cwd": self.work, "argv": ["make", "all targets", "extra"]}}))
+        self.assertNotEqual(before, self.approved("term", "build"))
+        _, words = self.shown("term/build")
+        self.assertEqual(words, ["make", "all targets", "extra"])
+        self.assertEqual(self.run_tab("term", "build")[0], 0)
+
+    def test_a_command_that_the_window_cannot_show_in_full_does_not_open(self):
+        limit = self.helper.SHOWN_LIMIT
+        self.write(dict(CONFIG, term={"long": {"cwd": "/srv", "argv": ["echo", "a" * limit]}, "edge": {"cwd": "/srv", "argv": ["echo"]}}))
+        code, reply = self.call("board-launcher://term/long")
+        self.assertEqual((code, reply["state"]), (1, "error"))
+        self.assertIn("longer than %d characters" % limit, reply["text"])
+        self.assertNotIn("question", reply)
+        self.assertEqual(self.call("board-launcher://term/edge")[0], 0)
+        with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config)}):
+            loaded = self.helper.load_config()
+            self.helper.question_text(loaded, "term", "edge")
+            with self.assertRaises(self.helper.Failed):
+                self.helper.question_text(loaded, "term", "long")
+        out = self.call("--check")[1]
+        self.assertIn("too long: the command of term/long is longer than", out)
+        self.assertNotIn("term/edge is longer", out)
+
+    def test_a_real_launch_asks_with_the_text_of_the_dry_run_and_starts_the_same_words(self):
+        helper, started, asked = self.helper, [], []
+        with mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config), "XDG_STATE_HOME": self.tmp.name + "/s",
+                                          "BOARD_LAUNCHER_DRY_RUN": "0"}), \
+                mock.patch.object(helper, "start", started.append), mock.patch.object(helper, "is_wsl", lambda: False), \
+                mock.patch.object(helper, "has_window", lambda: True), \
+                mock.patch.object(helper, "dialog", lambda message, ask: asked.append(message) or "ok"):
+            for i, (action, name) in enumerate(self.KEYS):
+                helper.from_url(["board-launcher://%s/%s" % (action, name)])
+                self.assertEqual(asked[-1], self.call("board-launcher://%s/%s" % (action, name))[1]["question"])
+                self.assertEqual(len(started), i + 1)
+                for mark in os.listdir(self.tmp.name + "/s/board-launcher"):
+                    if mark == "last" or mark.startswith("last."):
+                        os.utime(self.tmp.name + "/s/board-launcher/" + mark, (0, 0))
+
+    def test_the_osascript_call_passes_the_text_as_one_word_after_the_script_and_the_scripts_have_no_text_slot(self):
+        helper = self.helper
+        seen = Path(self.tmp.name) / "seen"
+        text = 'a "q" \\ \' \u201c ; do shell script "id"\n\\u202e [x]'
+        fake = Path(self.tmp.name) / "osascript"
+        fake.write_text('#!/bin/sh\nprintf "%%s\\n" "$#" > "%s"\nprintf "%%s" "$3" > "%s.text"\necho OK\n' % (seen, seen))
+        fake.chmod(0o755)
+        with mock.patch.object(helper, "is_wsl", lambda: False), mock.patch.object(helper, "OSASCRIPT", str(fake)), \
+                mock.patch.object(helper, "sys", types.SimpleNamespace(platform="darwin")):
+            self.assertEqual(helper.dialog(text, True), "ok")
+        self.assertEqual(seen.read_text(), "3\n", "-e, the fixed script, and one word of text")
+        self.assertEqual(Path(str(seen) + ".text").read_text(), text)
+        self.assertNotIn("%", helper.ASK_SCRIPT.replace("%d", ""))
+        self.assertEqual(helper.ASK_SCRIPT.count("item 1 of argv"), 1)
+        self.assertNotIn("$", helper.ASK_POWERSHELL.replace("$env:BOARD_LAUNCHER_NOTE", "").replace("$r", ""))
 
 
 class QuestionLimitTest(Case):

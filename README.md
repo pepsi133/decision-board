@@ -177,7 +177,8 @@ of its own, and they start no program:
 python3 -m unittest discover -s launcher/tests -p '*_test.py'
 ```
 
-The helper opens no entry on a system that can show no confirm window, which is any system except WSL and macOS. The
+The confirm window shows the full command of the entry with each word quoted and escaped, and the tests check that it matches what runs
+(`QuestionTextTest`). The helper opens no entry on a system that can show no confirm window, which is any system except WSL and macOS. The
 tests that start the helper as a program load it with a window, so they give the same result on WSL, on plain Linux and on macOS.
 
 - `tests/*-test.js` run the part of the page between "pure: start" and "pure: end" in a Node
