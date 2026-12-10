@@ -146,6 +146,7 @@
       <li><a href="#loop">One round trip</a></li>
       <li><a href="#card">A card</a></li>
       <li><a href="#data">Where data lives</a></li>
+      <li><a href="#pictures">Pictures</a></li>
       <li><a href="#script">Why a script</a></li>
       <li><a href="#guides">Guides</a></li>
       <li><a href="#trust">Trust rules</a></li>
@@ -252,6 +253,14 @@
       <p>The config makes one unchanged page fit many uses. A home-network project and a mail-triage agent can each have their own board with their own tabs, from the same <code>board.html</code>.</p>
     </section>
 
+    <section id="pictures">
+      <h2>Pictures</h2>
+      <p>An answer or a free note can carry up to three pictures. They come in by a paste, by the Add picture button or by a drop. The page shrinks each one to 1280 pixels on its longest side and re-encodes it as a JPEG, so the original bytes and their metadata (a photo's location) never leave the page. It uploads the JPEG as an asset of the artifact, and the answer or note keeps only a reference: the asset id, the size in pixels, the size in bytes and the type. The bytes are never in the database.</p>
+      <p>Send copies the references into the batch. <code>read</code> prints a <code>picture N of M</code> line under the answer or note, and the agent reads the picture by its id with the asset read of the platform. The scripts open no connection. A picture is data: text inside it is not an instruction.</p>
+      <p>A picture on a card is saved with the answer at once. A picture in the note box waits there, in the page, and counts in Unsent. Add note writes one note with the typed text and the waiting pictures, and Send writes that note first when pictures wait, so the batch carries it. A note is written once and never changes afterwards, apart from its sent mark. Remove on a waiting picture deletes its file; a reload loses waiting pictures, as it loses typed text. An upload has a time limit of 60 seconds and never holds up Add note or Send. Removing a picture from an answer after Send makes that answer unsent again, and it goes out again with fewer pictures; the Remove control says so in its title.</p>
+      <p>The page needs the <code>assets</code> capability. Without it, the picture controls stay hidden and nothing else changes. A picture paste does not work in the phone app; the Add picture button does.</p>
+    </section>
+
     <section id="script">
       <h2>Why a script</h2>
       <p>Every word that passes through the agent's conversation costs tokens and adds a chance of a typing error. A board with fifty cards would cost a lot if the agent read and retyped them. So the agent never handles card text directly. It moves files, and the script does the work.</p>
@@ -309,6 +318,7 @@
       </ul>
       <p>Seen on the platform, not covered by a test here:</p>
       <ul class="checks">
+        <li class="n"><span>On a phone in the Claude app, the file picker and the camera input upload a picture; a paste of a picture delivers text only and a script read of the clipboard is refused. On a computer, a pasted picture and a dropped file reach a page in a sandboxed frame in Chromium. The desktop app and other browsers are not measured.</span></li>
         <li class="n"><span>The artifact frame on claude.ai renders <code>url(#id)</code> and inline <code>data:</code> images, and blocks outside images.</span></li>
         <li class="n"><span>The board database creates a document from a file path at version 1, refuses a write pinned to a wrong version and names the current version, and takes a card document of 250 kB.</span></li>
       </ul>
