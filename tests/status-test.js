@@ -214,7 +214,7 @@ ok("wakeNotice: each mode and outcome gives its line, no_capability included; WA
 ok("the dot clears on Mark all seen and on an answer or a control of that card", () => {
   const src = fs.readFileSync(pageFile, "utf8"), body = (head) => src.slice(src.indexOf(head) + head.length).trimStart();
   assert.ok(src.includes("  function markAllSeen() {") && src.includes("  function seenOne(id) {"));
-  assert.ok(body("  function saveResponse(id) {").startsWith("seenOne(id);"));
+  assert.ok(body("  function saveResponse(id, op) {").startsWith("seenOne(id);"));
   assert.ok(body("  function saveControls(id, patch) {").startsWith("seenOne(id);"));
   assert.ok(src.includes("if (seenCards === null && loaded.items) markAllSeen();"));
   assert.ok(!src.includes('addEventListener("pagehide"') && !src.includes("IntersectionObserver"));

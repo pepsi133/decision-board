@@ -441,7 +441,7 @@ const qids = {}, shown = { groups: null, view: [] };
 const Q = load({ document, DOMParser, navigator: { clipboard: { writeText: () => Promise.resolve() } }, setTimeout: () => 0, window: {},
   cards: new Map(), cardDocs: new Map(), meta: null, launchOn: false, sending: false, dueKey: null, lastDay: "", lastWeek: 0,
   $: (id) => qids[id] || (qids[id] = new El("div")), fmt: () => "", ready: () => false, saveFilter: () => {}, wakeWaiting: () => false,
-  renderGuide: () => {}, renderTabs: () => {}, renderArchived: () => {}, renderBlocked: () => {}, renderSide: () => {}, renderNotes: () => {}, renderSync: () => {},
+  renderGuide: () => {}, renderTabs: () => {}, renderArchived: () => {}, renderBlocked: () => {}, renderSide: () => {}, renderNotes: () => {}, renderSync: () => {}, boxReady: () => [], renderPics: () => {}, buildPicRow: () => ({ row: new El("div") }),
   renderNow: () => {}, agentStatus: null, seenCards: null, markAllSeen: () => {}, seenOne: () => {}, wakeOutcome: "",
   renderGroups: (g) => { shown.groups = g; }, placeCards: () => {}, bringIntoView: (el) => { shown.view.push(el); },
   lingerUntil: new Map(), LINGER_MS: 4000 },
@@ -845,7 +845,8 @@ function wakeBox(o = {}) {
     renderGroups: () => {}, placeCards: () => {}, bringIntoView: () => {}, copyText: () => {}, lingerUntil: new Map(), LINGER_MS: 4000,
     db: o.load ? null : db, comments: o.load ? null : comments, commentsOff: !!o.commentsOff, wakeDoc: null, wakeOutcome: "", wakePress: false, wakeTimer: 0,
     agentStatus: null, seenCards: null, nowKey: null, CKEY: "decision-board-cards-seen-v1",
-    timers: new Map(), inflight: new Map(), chains: new Map(), lastDoc: new Map(), totalInflight: 0, lastSaved: "", cardSeq: 0, noteItem: "", rid: () => "abcd" },
+    timers: new Map(), inflight: new Map(), chains: new Map(), lastDoc: new Map(), totalInflight: 0, lastSaved: "", cardSeq: 0, noteItem: "", rid: () => "abcd",
+    buildPicRow: () => ({ row: new El("div") }), wirePictures: () => {}, notePic: null },
     cut("  function h(tag, attrs)", "  function fmt(s)") + cut("  function set(s)", "  // ---- cards. Every DOM id") +
     cut("  function setSave(c, t)", "  function updateCard") + cut("  function updateCard(c, it)", "  // A card that fails to render") +
     cut("  function render() {", "  // Give focus back to el") + cut("  // The agent strip:", '  // "Due today": a link per card') +

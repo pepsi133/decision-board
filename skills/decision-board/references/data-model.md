@@ -7,13 +7,16 @@ This file holds the config, the access rules and the documents. The fields and t
 Publish the page with these `capabilities`:
 
 ```json
-{"db": {"rules": [{"path": "", "read": "view", "write": "owner"}]}, "comments": {}}
+{"db": {"rules": [{"path": "", "read": "view", "write": "owner"}]}, "comments": {}, "assets": {}}
 ```
 
 Only the owner writes. Run the agent in the operator's own session: its ArtifactData calls write as the
 owner. A viewer reads the board and writes nothing.
 
 `comments` lets Send post the short wake comment to Claude; the page asks the operator once.
+
+`assets` lets the page upload a picture (see "Pictures" below). It is optional: a page published without it works as before and
+shows no picture control, with no error. Do not declare `upload: "interact"`: only the owner uploads.
 
 ## The config
 
@@ -109,9 +112,14 @@ replaces that group. The defaults:
 |---|---|---|---|
 | `cards` | `main` (the only document; `SCHEMA.cardsDoc`) | the agent: `sync`, `failed`, `close`, `ack --close`, `purge`, `adopt` | `{cards: [item], refreshed: stamp or ""}`, and `failed: [{source, since, reason}]` while a source is marked failed (`references/triage.md`) |
 | `guides` | the guide id (`--id`), any id of `SCHEMA.idRe` | the agent: `guide`; the page sets `status` and `updated` | kind, title, sections, status, linked card id in `item` |
-| `responses` | the card id | the page | the draft answer and the operator's quick controls, with the earlier sent answers in `history` |
-| `notes` | `n<compact stamp>-<4 chars>` | the page | a free note; `kept` is true on a note that the page wrote for "Keep as a note", and a note without the field is a plain note |
+| `responses` | the card id | the page | the draft answer, with `pics` when pictures are attached, and the operator's quick controls, with the earlier sent answers in `history` |
+| `notes` | `n<compact stamp>-<4 chars>` | the page | a free note, with `pics` when pictures are attached; `kept` is true on a note that the page wrote for "Keep as a note", and a note without the field is a plain note |
 | `batches` | `b<compact stamp>-<4 chars>` | the page creates it with `status: "sent"`; the agent's `ack` sets `status: "handled"` and `handled_at` | a copy of each answer and note, and the controls that changed |
 | `meta` | `config`, `status`, `wake` | the agent: `check`; `status` and `watch` (status); the page (wake) | the merged config of the layers, without script-only keys, with `settings`; `status`: what the agent does now and the window of its last watcher; `wake`: the comment thread that Send writes into, when it was made (`updated`), the wake mode and the time of the last wake sent (`last`); a missed wake shows as a `last` older than the Send, by the clocks of the devices that wrote the two. (`meta/board` is still read for the title fallback; nothing writes it.) |
 
 A batch has `status` "sent" until `ack` sets "handled" and `handled_at`. A card that `ack` closed for `dismiss` or `done` comes back when its content or its `input` changes; one set to Not ours (`assign` `other`) leaves the board and stays closed until the operator assigns it again.
+
+## Pictures
+
+A card answer and a free note can carry up to 3 pictures, kept as references in `pics` (`references/pictures.md`). The page writes a note once,
+with its `pics`, and changes it afterwards only to mark it sent.

@@ -19,6 +19,9 @@ An answer stays in `.board/decisions.md` either way, and `.board/purged/` keeps 
    that array say, in order: the purge first, then `cards`. If adopt stops and names a card, the operator changed
    its answer since the dump; the card stays on the board. Run the purge again later.
 
+Pictures that answers or notes carried stay in the artifact's file store: `purge` deletes none, and `.board/purged/` holds only their references.
+Delete one only when the operator asks, with `P7`, delete (`references/pictures.md`).
+
 A purged id is retired for good: `sync` refuses a card file that carries it ("this id was purged; choose a new id"),
 so an answer given once never attaches to another question. Post a new question under a new id. A `--source` file
 (`board-refresh`) skips the row of a retired id with a `note: skipped` line, so one returning item does not block the

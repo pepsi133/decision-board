@@ -261,6 +261,17 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   details > summary { align-content: center; }
   #refresh, #send, #wake, #waketop, #addnote, .slimrow .open, .opt { min-height: 44px; }
 }
+.picrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; min-width: 0; }
+.pickpic { position: relative; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 44px; min-width: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); cursor: pointer; }
+.pickpic input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.pickpic:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pickpic.off { opacity: 0.55; cursor: default; }
+.pickpic.off input { cursor: default; }
+.pthumbs:empty { display: none; }
+.pthumbs { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.pic { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.pic img { display: block; max-width: 120px; max-height: 120px; border-radius: 6px; border: 1px solid var(--line); }
+.picover { outline: 2px dashed var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: no-preference) { .card, .guide, .opt { transition: border-color 0.12s, background 0.12s, box-shadow 0.3s, opacity 0.25s; } }
 </style>
 
@@ -304,6 +315,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     <h3>New note</h3>
     <div id="about" class="about" hidden></div>
     <textarea id="newnote" placeholder="A message that is not tied to an item. It goes out with the next batch."></textarea>
+    <div id="npic"></div>
     <div class="row"><button id="addnote" type="button">Add note</button><span id="notestate" class="small muted"></span></div>
     <div id="nlist" class="nlist"></div>
   </section>
@@ -408,12 +420,17 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     launchActions: ["term", "tmux", "ssh", "agent", "ide"], launchNameRe: /^[a-z0-9][a-z0-9-]{0,63}$/, launchScheme: "board-launcher",
     asked: { date: "s", who: "s" },
     response: { itemId: "s", choice: "s", note: "t", rev: "r", updated: "d", sent: "b", batch: "s", history: "a:hist",
-      controls: "o:ctl", controls_sent: "o:ctl" },
-    hist: { choice: "s", note: "t", rev: "r", updated: "d", batch: "s" },
+      controls: "o:ctl", controls_sent: "o:ctl", pics: "P" },
+    hist: { choice: "s", note: "t", rev: "r", updated: "d", batch: "s", pics: "P" },
+    // A picture reference: the asset id and what the page measured. The bytes are never in the database. P is a list
+    // of valid references (picList): a reference that fails picOk is dropped. n is a whole number from 0.
+    pic: { id: "s", w: "n", h: "n", bytes: "n", type: "s" },
+    pics: { max: 3, bytes: 1048576, side: 1280, srcBytes: 41943040, srcPixels: 100000000, quality: [0.8, 0.65, 0.5],
+      srcTypes: ["image/jpeg", "image/png", "image/webp", "image/gif"], type: "image/jpeg", idRe: /^[A-Za-z0-9_-]{8,64}$/ },
     batch: { id: "s", created: "d", itemIds: "l", noteIds: "l", controlIds: "l", controls: "m:bctl", answers: "m:answer", notes: "m:bnote", status: "s", handled_at: "d" },
     batchStatuses: ["sent", "handled"],
-    answer: { answer: "s", note: "t", rev: "r" },
-    bnote: { text: "t", item: "s" },
+    answer: { answer: "s", note: "t", rev: "r", pics: "P" },
+    bnote: { text: "t", item: "s", pics: "P" },
     ctl: { rev: "r", assign: "s", snooze: "s", dismiss: "b", close: "b", done: "b", tags_on: "l", tags_off: "l" },
     bctl: { rev: "r", assign: "S", snooze: "S", dismiss: "S", close: "S", done: "S", tags_on: "L", tags_off: "L", keep: "o:bkeep" },
     bkeep: { assign: "S", dismiss: "S", done: "S" },
@@ -421,7 +438,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     watch: { started: "d", until: "d" },
     wake: { thread: "s", updated: "d", mode: "s", last: "d" },
     // kept: true on the note that "Keep as a note" made. A note that the operator typed never has it.
-    note: { id: "s", text: "t", item: "s", created: "d", sent: "b", batch: "s", kept: "b" },
+    note: { id: "s", text: "t", item: "s", created: "d", sent: "b", batch: "s", kept: "b", pics: "P" },
     guide: { id: "s", kind: "s", title: "s", body: "g", sections: "a:section", status: "s", created: "d", updated: "d", item: "s" },
     section: { id: "s", title: "s", body: "g", updated: "d" },
     kinds: [{ id: "decision", label: "Decision" },
@@ -446,6 +463,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     if (typeof v === "string" && /^[0-9]{1,9}$/.test(v)) v = Number(v);
     return typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : 1;
   }
+  // A count is a whole number from 0.
+  function wholeNum(v) { return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 2147483647 ? v : 0; }
   // The page reads every database value through coerce: a field of the wrong type becomes the empty value of its type.
   function coerce(kind, raw) {
     var spec = SCHEMA[kind], src = isObj(raw) ? raw : {}, out = {};
@@ -454,6 +473,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       if (t[0] === "L") { if (v !== undefined) out[k] = strs(v); }
       else if (t[0] === "S") { if (typeof v === "string") out[k] = v; }
       else if (t[0] === "r") out[k] = wholeRev(v);
+      else if (t[0] === "n") out[k] = wholeNum(v);
+      else if (t[0] === "P") { var pl = picList(v); if (pl.length) out[k] = pl; }
       else if (t[0] === "b") out[k] = v === true;
       else if (t[0] === "l") out[k] = strs(v);
       else if (t[0] === "a") out[k] = Array.isArray(v) ? v.filter(isObj).map(function (x) { return coerce(t[1], x); }) : [];
@@ -485,6 +506,16 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       } else if (c === "l" || c === "L") {
         if (!Array.isArray(v) || v.some(function (x) { return typeof x !== "string" || x.length > M.s; })) out.push(k + ": not a list of short texts");
       } else if (c === "r") { if (wholeRev(v) !== v) out.push(k + ": not a whole number"); }
+      else if (c === "n") { if (wholeNum(v) !== v) out.push(k + ": not a whole number from 0"); }
+      else if (c === "P") {
+        if (!Array.isArray(v)) out.push(k + ": not a list");
+        else if (v.length > SCHEMA.pics.max) out.push(k + ": more than " + SCHEMA.pics.max + " pictures");
+        else v.forEach(function (x, i) {
+          var ps = problems("pic", x, qk);
+          if (ps.length) ps.forEach(function (p) { out.push(k + "[" + i + "]." + p); });
+          else if (!picOk(x)) out.push(k + "[" + i + "]: not a valid picture reference");
+        });
+      }
       else if (c === "b") { if (typeof v !== "boolean") out.push(k + ": not true or false"); }
       else if (c === "a") {
         if (!Array.isArray(v)) out.push(k + ": not a list");
@@ -499,6 +530,60 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     });
     return out;
   }
+
+  // ---- pictures. An answer or a note holds references to pictures, never bytes. The page shrinks a picture to a JPEG,
+  // uploads it as an asset and stores {id, w, h, bytes, type}. The id comes from the database, so it is untrusted text:
+  // picOk checks its shape before anything uses it.
+  var PICS = SCHEMA.pics;
+  function picIdOk(id) { return typeof id === "string" && PICS.idRe.test(id); }
+  function picDim(v) { return Number.isInteger(v) && v >= 1 && v <= PICS.side; }
+  function picOk(x) {
+    return isObj(x) && picIdOk(x.id) && x.type === PICS.type && picDim(x.w) && picDim(x.h) && Number.isInteger(x.bytes) && x.bytes >= 1 && x.bytes <= PICS.bytes;
+  }
+  // The valid references of a list, as new objects, without a repeated id, at most PICS.max.
+  function picList(v) {
+    var seen = Object.create(null), out = [];
+    (Array.isArray(v) ? v : []).forEach(function (x) {
+      if (out.length < PICS.max && picOk(x) && !seen[x.id]) { seen[x.id] = true; out.push({ id: x.id, w: x.w, h: x.h, bytes: x.bytes, type: x.type }); }
+    });
+    return out;
+  }
+  function picsOf(x) { return isObj(x) && own(x, "pics") ? picList(x.pics) : []; }
+  function picWord(n) { return n + (n === 1 ? " picture" : " pictures"); }
+  function picSize(bytes) { return bytes < 1024 ? bytes + " B" : bytes < 1048576 ? Math.round(bytes / 1024) + " KB" : (bytes / 1048576).toFixed(1) + " MB"; }
+  function picLabel(p) { return p.w + " x " + p.h + ", " + picSize(p.bytes); }
+  // Add one reference: { ok, list, why }. A full list or a repeated id is refused in words, and the list stays.
+  function picAdd(list, ref) {
+    var l = picList(list);
+    if (!picOk(ref)) return { ok: false, list: l, why: "The picture reference is not valid." };
+    if (l.some(function (x) { return x.id === ref.id; })) return { ok: false, list: l, why: "That picture is already there." };
+    if (l.length >= PICS.max) return { ok: false, list: l, why: "At most " + picWord(PICS.max) + ". Remove one to add another." };
+    return { ok: true, list: l.concat([picList([ref])[0]]), why: "" };
+  }
+  function picRemove(list, id) { return picList(list).filter(function (x) { return x.id !== id; }); }
+  function picSame(a, b) { return JSON.stringify(picList(a)) === JSON.stringify(picList(b)); }
+  // The size after the shrink: the longest side at most PICS.side, the shape kept, never larger than the original.
+  function picFit(w, h) {
+    var k = Math.min(1, PICS.side / Math.max(w, h));
+    return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) };
+  }
+  // Why a source file is refused before it is opened, or "". Only types that a canvas decodes; never SVG.
+  function picSourceProblem(type, size) {
+    if (type === "image/svg+xml") return "SVG is not accepted. Use a JPEG, PNG, WebP or GIF picture.";
+    if (PICS.srcTypes.indexOf(type) < 0) return "This file type is not accepted" + (type ? " (" + type + ")" : "") + ". Use a JPEG, PNG, WebP or GIF picture.";
+    if (!(size > 0)) return "The picture is empty.";
+    if (size > PICS.srcBytes) return "The picture is larger than " + Math.round(PICS.srcBytes / 1048576) + " MB. Pick a smaller one.";
+    return "";
+  }
+  // A paste carries a picture for the board only when it holds an image file and no text. Text that comes with an image
+  // (a copied table, a web page) stays a text paste. items: [{kind, type}]. Returns the index of the file, or -1.
+  function pasteImage(items, text) {
+    if (typeof text === "string" && text.trim() !== "") return -1;
+    for (var i = 0; i < (items || []).length; i++) if (items[i] && items[i].kind === "file" && /^image\//.test(items[i].type || "")) return i;
+    return -1;
+  }
+  // The text after a note or answer line that tells of its pictures.
+  function picSuffix(x, hasText) { var n = picsOf(x).length; return n ? (hasText ? " " : "") + "[" + picWord(n) + "]" : ""; }
 
   // ---- time. A stamp is ISO 8601 with the offset of the config tz, never Z: the script writes seconds, the page
   // milliseconds. Stamps are never compared as strings: every compare goes through stampMs or cmpStamp.
@@ -995,7 +1080,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     return cardDomId(id) === dom ? id : "";
   }
   // A response is an option, or a note of more than one character.
-  function hasResp(r) { return !!(r && (r.choice || noteKind(r.note))); }
+  function hasResp(r) { return !!(r && (r.choice || noteKind(r.note) || picsOf(r).length)); }
   function hasAnswer(id) { return hasResp(resp.get(id)); }
   // The card changed after the operator answered it.
   function isChanged(it) { var r = resp.get(it.id); return hasResp(r) && revOf(it) > revOf(r); }
@@ -1003,11 +1088,17 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   // note is the operator's own answer and acts like an option.
   function isQuestion(it, r) { return !!(r && !r.choice && noteKind(r.note) === "question" && optionsOf(it).length); }
   // The response a save writes. A sent answer moves into history. An unsent draft is replaced.
-  function nextResponse(prev, itemId, choice, note, rev, now) {
+  // pics: the pictures of the new answer; left out, the pictures of the earlier one stay.
+  function nextResponse(prev, itemId, choice, note, rev, now, pics) {
     var hist = prev && Array.isArray(prev.history) ? prev.history.slice() : [];
-    if (prev && prev.sent === true && (prev.choice || prev.note))
-      hist.push({ choice: prev.choice || "", note: prev.note || "", rev: revOf(prev), updated: prev.updated || "", batch: prev.batch || "" });
+    if (prev && prev.sent === true && (prev.choice || prev.note || picsOf(prev).length)) {
+      var old = { choice: prev.choice || "", note: prev.note || "", rev: revOf(prev), updated: prev.updated || "", batch: prev.batch || "" };
+      if (picsOf(prev).length) old.pics = picsOf(prev);
+      hist.push(old);
+    }
     var doc = { itemId: itemId, choice: choice, note: note, rev: rev, updated: now, sent: false, batch: "" };
+    var pl = pics === undefined ? picsOf(prev) : picList(pics);
+    if (pl.length) doc.pics = pl;
     if (hist.length) doc.history = hist;
     if (prev && prev.controls) doc.controls = prev.controls;
     if (prev && prev.controls_sent) doc.controls_sent = prev.controls_sent;
@@ -1026,7 +1117,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       if (x.sent || !hasResp(x) || !it || it.status === "closed" || revOf(x) < revOf(it)) return;
       r.push(x);
     });
-    notes.forEach(function (x) { if (!x.sent && x.text) n.push(x); });
+    notes.forEach(function (x) { if (!x.sent && (x.text || picsOf(x).length)) n.push(x); });
     return { r: r, n: n, c: c };
   }
   // The batch carries a copy of every answer and note at send time; the agent reads the batch only.
@@ -1035,8 +1126,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     var rs = s.r || [], ns = s.n || [];
     var cs = s.c || [];
     var answers = Object.create(null), nn = Object.create(null), cc = Object.create(null);
-    rs.forEach(function (x) { answers[x.itemId] = { answer: x.choice, note: x.note, rev: revOf(x) }; });
-    ns.forEach(function (x) { nn[x.id] = { text: x.text, item: x.item || "" }; });
+    rs.forEach(function (x) { var a = { answer: x.choice, note: x.note, rev: revOf(x) }, p = picsOf(x); if (p.length) a.pics = p; answers[x.itemId] = a; });
+    ns.forEach(function (x) { var b = { text: x.text, item: x.item || "" }, p = picsOf(x); if (p.length) b.pics = p; nn[x.id] = b; });
     cs.forEach(function (x) { cc[x.itemId] = controlDiff(x.controls_sent, x.controls, revOf(items.get(x.itemId))); });
     return { id: bid, created: now, itemIds: rs.map(function (x) { return x.itemId; }),
       noteIds: ns.map(function (x) { return x.id; }), controlIds: cs.map(function (x) { return x.itemId; }),
@@ -1414,7 +1505,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   // The unsent kept note of a card, or null. A title that changed keeps its note.
   function keptNote(list, id) { return list.filter(function (x) { return !x.sent && x.item === id && isKeep(x); })[0] || null; }
   // The text of a note in the list under the note box. A kept note names its card itself.
-  function noteLine(x, about) { return (about && !isKeep(x) ? "About “" + (about.title || about.id) + "”: " : "") + x.text; }
+  function noteLine(x, about) { return (about && !isKeep(x) ? "About “" + (about.title || about.id) + "”: " : "") + x.text + picSuffix(x, !!x.text); }
 
   // ---- failed sources. cards/main lists the sources whose last fetch failed: one entry per source, at most max.list.
   function failedList(d) {
@@ -1637,6 +1728,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     c.fs = h("fieldset", null);
     c.form = h("form", { onsubmit: function (e) { e.preventDefault(); } }, c.fs);
     c.ta = h("textarea", { id: "n" + c.n, placeholder: "Note or your own answer. Start or end with ? to ask (saved automatically)" });
+    c.pic = buildPicRow({ kind: "card", id: it.id });
     c.save = h("span", { class: "small muted" });
     c.clear = h("button", { class: "link small", type: "button", text: "Clear choice" });
     c.about = h("button", { class: "link small", type: "button", text: "Free note about this card" });
@@ -1648,7 +1740,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     buildControls(c);
     c.el = h("article", { class: "card", id: cardDomId(it.id), "data-item": it.id },
       h("div", { class: "tags" }, c.dot, c.pri, c.kind, c.due, c.state, c.move, c.cid),
-      c.chead, c.chips, c.asked, c.moveWhy, c.blocks, c.changed, c.result, c.guide, c.summary, c.draft, c.links, c.launch, c.ev, c.form, c.ta,
+      c.chead, c.chips, c.asked, c.moveWhy, c.blocks, c.changed, c.result, c.guide, c.summary, c.draft, c.links, c.launch, c.ev, c.form, c.ta, c.pic.row,
       c.banner, c.ctl, c.snz, c.panel,
       h("div", { class: "foot" }, c.save, h("span", null, c.keep, c.about, c.clear)), c.slimrow);
     c.optKey = null;
@@ -2006,6 +2098,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       if (r && r.updated) setSave(c, (r.sent ? "Sent" : "Saved") + " " + fmt(r.updated));
       else setSave(c, "");
     }
+    renderPics(c.pic);
     renderControls(c, it);
   }
   // A card that fails to render shows one line instead, so one bad record cannot blank the board.
@@ -2045,7 +2138,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     else { em.textContent = emptyText(items.size, active.length, done.length); em.hidden = !em.textContent; }
 
     // header: every count comes from the items and responses
-    var n = unsentCount(), b = $("send");
+    // Pictures waiting in the note box count as the one note that Add note or Send makes of them.
+    var n = unsentCount() + (boxReady().length ? 1 : 0), b = $("send");
     var need = needCount(), info = infoCount();
     $("c-need").textContent = need;
     $("needbox").classList.toggle("on", need > 0);
@@ -2370,6 +2464,282 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       if (status === "active") openGuide(id); else { saveFilter(); render(); }
     }, function (e) { showMsg("The guide was not saved: " + errText(e)); });
   }
+  // ---- pictures: the page part. A picture comes in by paste, by the Add picture control (a file picker, which offers the
+  // camera on a phone) or by a drop. It is shrunk here, re-encoded to a JPEG (the original bytes and their metadata
+  // never leave the page), uploaded as an asset, and the answer or the note keeps only the reference. No clipboard read by
+  // script, no network client: the upload is the assets object of the platform. Without it the controls stay hidden.
+  // A card picture is saved with the answer at once. A picture of the note box waits in the box (page memory) until Add
+  // note or Send writes it into a new note (see boxPics).
+  var assets = null, freshIds = new Set(), blobUrls = new Map(), picBusy = Object.create(null), picMsgs = Object.create(null);
+  var picChain = Object.create(null), notePic = null, lastPicTarget = null;
+  // The time limit of one picture, from the shrink to the end of the upload. A picture that takes longer is dropped with a
+  // message, and an upload that ends after the limit is deleted. Nothing waits for an upload: not Send, not Add note.
+  var PIC_WAIT_MS = 60000;
+  var PIC_PATH = "/_blob/";
+  function picKey(t) { return t.kind === "note" ? "note" : "card:" + t.id; }
+  function setPicMsg(t, m) { picMsgs[picKey(t)] = m || ""; schedule(); }
+  // The source of a thumbnail: the blob of a picture this page just made, else the asset path of a valid id. Never a URL from the data.
+  function thumbSrc(ref) { return blobUrls.get(ref.id) || (picIdOk(ref.id) ? PIC_PATH + ref.id : ""); }
+  // Delete an uploaded file, best effort: a failure leaves the file in the store.
+  function assetDel(id) {
+    if (!assets || typeof assets.delete !== "function" || typeof id !== "string") return;
+    try { var p = assets.delete(id); if (p && p.catch) p.catch(function () {}); } catch (e) { /* the file stays */ }
+  }
+  function blobDrop(id) { var u = blobUrls.get(id); if (u) { URL.revokeObjectURL(u); blobUrls.delete(id); } }
+  function dropAsset(id) {
+    blobDrop(id);
+    // Only a picture that this page uploaded and no batch carries yet: a sent picture stays in the file store.
+    if (freshIds.delete(id)) assetDel(id);
+  }
+  // A picture that an answer, a note or the note box still refers to.
+  function picUsed(id) {
+    var hit = function (x) { return picsOf(x).some(function (p) { return p.id === id; }); };
+    return boxPics.some(function (e) { return !!e.ref && e.ref.id === id; }) || Array.from(resp.values()).some(hit) || Array.from(notes.values()).some(hit);
+  }
+  // A thumbnail that is replaced or removed gives its blob back: the blob of a picture that nothing here refers to any more.
+  function blobSweep() { Array.from(blobUrls.keys()).forEach(function (id) { if (!picUsed(id)) blobDrop(id); }); }
+  // Decode, shrink to PICS.side and encode as a JPEG, trying lower qualities until it fits PICS.bytes.
+  function shrinkPicture(file) {
+    return new Promise(function (ok, no) {
+      var u = URL.createObjectURL(file), im = new Image();
+      im.onerror = function () { URL.revokeObjectURL(u); no({ words: "This picture could not be opened. Use a JPEG, PNG, WebP or GIF picture." }); };
+      im.onload = function () {
+        URL.revokeObjectURL(u);
+        try {
+          var w0 = im.naturalWidth, h0 = im.naturalHeight;
+          if (!w0 || !h0) { no({ words: "This picture could not be opened." }); return; }
+          if (w0 * h0 > PICS.srcPixels) { no({ words: "This picture is too large to open here." }); return; }
+          var d = picFit(w0, h0), cv = document.createElement("canvas");
+          cv.width = d.w; cv.height = d.h;
+          var cx = cv.getContext("2d");
+          cx.fillStyle = "#fff"; cx.fillRect(0, 0, d.w, d.h); cx.drawImage(im, 0, 0, d.w, d.h);
+          var step = function (i) {
+            cv.toBlob(function (b) {
+              if (!b || b.type !== PICS.type) no({ words: "This device could not make a JPEG of the picture." });
+              else if (b.size <= PICS.bytes) ok({ blob: b, w: d.w, h: d.h });
+              else if (i + 1 < PICS.quality.length) step(i + 1);
+              else no({ words: "The picture is still over " + picSize(PICS.bytes) + " after shrinking. Pick a simpler one." });
+            }, PICS.type, PICS.quality[i]);
+          };
+          step(0);
+        } catch (e) { no(e); }
+      };
+      im.src = u;
+    });
+  }
+  // One picture from the file to an uploaded reference, within PIC_WAIT_MS. Resolves { ref, blob }; rejects { words },
+  // or { words: "", gone: true } when stop() says the picture is no longer wanted. An upload that ends after the limit or
+  // after stop(), and an upload whose id this page does not accept, is deleted, best effort.
+  function uploadPicture(file, stop) {
+    return new Promise(function (ok, no) {
+      var over = false, shrunk = null;
+      var timer = setTimeout(function () {
+        over = true;
+        no({ words: "The picture did not upload within " + PIC_WAIT_MS / 1000 + " seconds, so it was dropped. Add it again." });
+      }, PIC_WAIT_MS);
+      shrinkPicture(file).then(function (s) {
+        if (over || stop()) throw { words: "", gone: true };
+        shrunk = s;
+        return assets.upload(s.blob);
+      }).then(function (res) {
+        var id = res ? res.id : null;
+        if (over || stop()) { assetDel(id); throw { words: "", gone: true }; }
+        if (!picIdOk(id)) { assetDel(id); throw { words: "The platform gave a picture id that this page does not accept." }; }
+        clearTimeout(timer);
+        ok({ ref: { id: id, w: shrunk.w, h: shrunk.h, bytes: shrunk.blob.size, type: PICS.type }, blob: shrunk.blob });
+      }).catch(function (e) {
+        clearTimeout(timer);
+        no(e && (e.words || e.gone) ? e : { words: "The picture was not added: " + errText(e) });
+      });
+    });
+  }
+  function takePictures(files, t) {
+    var k = picKey(t);
+    files.forEach(function (f) {
+      if (t.kind === "note") takeBoxPicture(f);
+      else picChain[k] = (picChain[k] || Promise.resolve()).then(function () { return takePicture(f, t); });
+    });
+  }
+  // Why a picture cannot start now, or "". n: the pictures the target holds.
+  function picStartProblem(file, t, n) {
+    if (!db || !loaded.config || (t.kind === "card" && !cards.get(t.id))) return "The board still loads. Add the picture again in a moment.";
+    if (n >= PICS.max) return "At most " + picWord(PICS.max) + ". Remove one to add another.";
+    return picSourceProblem(file.type, file.size);
+  }
+  var NO_ASSETS = "Pictures are not available here yet, or not for you. The board may still be loading them, which can take a minute, or your account may not be allowed to upload pictures.";
+  // A card picture, start to end, in the chain of its card: it is saved with the answer at once. It never rejects: a
+  // refusal or a failure shows in words under the controls. The chain of a card waits at most PIC_WAIT_MS per upload.
+  function takePicture(file, t) {
+    var k = picKey(t);
+    if (!assets) { showMsg(NO_ASSETS); return Promise.resolve(); }
+    var bad = picStartProblem(file, t, picsOf(resp.get(t.id)).length);
+    if (bad) { setPicMsg(t, bad); return Promise.resolve(); }
+    picBusy[k] = true; setPicMsg(t, "");
+    var ref = null;
+    return uploadPicture(file, function () { return false; }).then(function (u) {
+      ref = u.ref;
+      freshIds.add(ref.id);
+      var refused = "";
+      return saveResponse(t.id, function (list) { var a = picAdd(list, ref); if (!a.ok) { refused = a.why; return list; } return a.list; }).then(function () {
+        if (refused) throw { words: refused };
+        if (!picsOf(resp.get(t.id)).some(function (x) { return x.id === ref.id; })) throw { words: "The picture was uploaded but the answer was not saved." };
+        blobUrls.set(ref.id, URL.createObjectURL(u.blob));
+      });
+    }).catch(function (e) {
+      if (ref) dropAsset(ref.id);
+      if (!e || !e.gone) setPicMsg(t, e && e.words ? e.words : "The picture was not added: " + errText(e));
+    }).then(function () { picBusy[k] = false; schedule(); });
+  }
+  function removePicture(t, id) {
+    setPicMsg(t, "");
+    saveResponse(t.id, function (list) { return picRemove(list, id); }).then(function () {
+      if (!picsOf(resp.get(t.id)).some(function (x) { return x.id === id; })) dropAsset(id);
+    });
+  }
+  // A picture of the note box: see boxPics.
+  function takeBoxPicture(file) {
+    var t = { kind: "note" };
+    if (!assets) { showMsg(NO_ASSETS); return Promise.resolve(); }
+    var bad = picStartProblem(file, t, boxPics.filter(function (e) { return !e.saving; }).length);
+    if (bad) { setPicMsg(t, bad); return Promise.resolve(); }
+    var e = { ref: null, gone: false, saving: false };
+    boxPics.push(e); setPicMsg(t, "");
+    return uploadPicture(file, function () { return e.gone; }).then(function (u) {
+      e.ref = u.ref; freshIds.add(u.ref.id); blobUrls.set(u.ref.id, URL.createObjectURL(u.blob));
+    }, function (er) {
+      boxPics = boxPics.filter(function (x) { return x !== e; });
+      if (!er.gone) setPicMsg(t, er.words);
+    }).then(schedule);
+  }
+  // A waiting picture is in no document: Remove deletes its file. One that still uploads is deleted when its upload ends.
+  function removeBoxPicture(e) {
+    setPicMsg({ kind: "note" }, "");
+    boxPics = boxPics.filter(function (x) { return x !== e; });
+    if (e.ref) dropAsset(e.ref.id); else e.gone = true;
+    schedule();
+  }
+  // The row under a note field: thumbnails, the Add picture control and a line of words. t names the owner.
+  function buildPicRow(t) {
+    var p = { t: t, key: "" };
+    p.input = h("input", { type: "file", accept: "image/*", "aria-label": "Add picture" });
+    p.addText = h("span", { text: "Add picture" });
+    p.add = h("label", { class: "pickpic" }, p.addText, p.input);
+    p.thumbs = h("div", { class: "pthumbs" });
+    p.msg = h("div", { class: "small muted", role: "status" });
+    p.wait = h("div", { class: "small", hidden: true });
+    p.row = h("div", { class: "picrow", hidden: true }, p.thumbs, p.add, p.wait, p.msg);
+    p.input.addEventListener("change", function () { var fs = Array.prototype.slice.call(p.input.files || []); p.input.value = ""; takePictures(fs, t); });
+    return p;
+  }
+  function picThumb(ref, name) {
+    var box = h("div", { class: "pic" }), src = thumbSrc(ref);
+    if (src) {
+      var img = h("img", { alt: name + ", " + picLabel(ref), src: src });
+      img.addEventListener("error", function () { img.replaceWith(h("span", { class: "small muted", text: name + ", " + picLabel(ref) + " (no preview here)" })); });
+      box.append(img);
+    } else box.append(h("span", { class: "small muted", text: name + ", " + picLabel(ref) }));
+    return box;
+  }
+  function picControl(p, n, busy) {
+    var full = n >= PICS.max;
+    p.row.hidden = !assets && !n;
+    p.add.hidden = !assets;
+    p.input.disabled = !assets || full || busy;
+    p.add.classList.toggle("off", p.input.disabled);
+    p.addText.textContent = busy ? "Adding picture" : full ? "Pictures " + n + " of " + PICS.max : "Add picture";
+    p.msg.textContent = picMsgs[picKey(p.t)] || "";
+    p.msg.hidden = !p.msg.textContent;
+    p.thumbs.textContent = "";
+  }
+  // The pictures of a card answer.
+  function renderPics(p) {
+    var t = p.t, k = picKey(t), rr = resp.get(t.id), list = picsOf(rr), busy = !!picBusy[k], sentAns = !!(rr && rr.sent);
+    var key = JSON.stringify([list, !!assets, busy, picMsgs[k] || "", sentAns]);
+    if (p.key === key) return;
+    p.key = key;
+    picControl(p, list.length, busy);
+    list.forEach(function (ref, i) {
+      var name = "Picture " + (i + 1), box = picThumb(ref, name);
+      box.append(h("button", { class: "link small", type: "button", text: "Remove", "aria-label": "Remove " + name.toLowerCase() + (sentAns ? ". The answer becomes unsent and goes out again without it." : ""),
+        title: sentAns ? "This answer was sent. Removing the picture makes it unsent: it goes out again, without this picture." : null,
+        onclick: function () { removePicture(t, ref.id); } }));
+      p.thumbs.append(box);
+    });
+  }
+  // The pictures of the note box: uploading, waiting (with Remove), or in a note write on the way.
+  function renderBoxPics(p) {
+    var open = boxPics.filter(function (e) { return !e.saving; }).length, waiting = boxReady().length;
+    var key = JSON.stringify([boxPics.map(function (e) { return [e.ref ? e.ref.id : "", e.saving]; }), !!assets, picMsgs.note || ""]);
+    if (p.key === key) return;
+    p.key = key;
+    picControl(p, open, false);
+    p.row.hidden = !assets && !boxPics.length;
+    p.wait.textContent = waiting ? "Not added yet. Press Add note, or Send adds it." : "";
+    p.wait.hidden = !waiting;
+    boxPics.forEach(function (e, i) {
+      var name = "Picture " + (i + 1), box;
+      if (!e.ref) box = h("div", { class: "pic" }, h("span", { class: "small muted", text: name + ": uploading" }));
+      else box = picThumb(e.ref, name);
+      if (e.saving) box.append(h("span", { class: "small muted", text: "Saving" }));
+      else box.append(h("button", { class: "link small", type: "button", text: "Remove", "aria-label": "Remove " + name.toLowerCase(), onclick: function () { removeBoxPicture(e); } }));
+      p.thumbs.append(box);
+    });
+  }
+  // Which card or the note field a paste or a drop belongs to: the one that holds the event target. A paste with no
+  // target of its own (focus on the page body) goes to the card or note field that was last used.
+  function picTargetOf(el) {
+    var n = el && el.nodeType === 3 ? el.parentElement : el;
+    if (n && n.closest) {
+      var ce = n.closest("article.card[data-item]");
+      if (ce && cards.get(ce.getAttribute("data-item"))) return { kind: "card", id: ce.getAttribute("data-item") };
+      var ns = $("newnote").closest("section");
+      if (ns && n.closest("section") === ns) return { kind: "note" };
+    }
+    return null;
+  }
+  function picTargetFor(el) {
+    var t = picTargetOf(el);
+    if (t || (el !== document.body && el !== document.documentElement && el !== document)) return t;
+    return lastPicTarget && (lastPicTarget.kind === "note" || cards.get(lastPicTarget.id)) ? lastPicTarget : null;
+  }
+  function imageFiles(dt) {
+    return Array.prototype.slice.call((dt && dt.files) || []).filter(function (f) { return /^image\//.test(f.type || "") || !f.type; });
+  }
+  function hasFiles(e) { return !!(e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0); }
+  function wirePictures() {
+    var mark = function (e) { var t = picTargetOf(e.target); if (t) lastPicTarget = t; };
+    document.addEventListener("focusin", mark);
+    document.addEventListener("pointerdown", mark, true);
+    document.addEventListener("paste", function (e) {
+      var d = e.clipboardData;
+      if (!d) return;
+      var items = Array.prototype.map.call(d.items || [], function (i) { return { kind: i.kind, type: i.type }; }), text = "";
+      try { text = d.getData("text/plain"); } catch (x) { text = ""; }
+      var ix = pasteImage(items, text);
+      if (ix < 0) return;                                 // a text paste, or nothing for the board: the browser handles it
+      var t = picTargetFor(e.target), f = t ? d.items[ix].getAsFile() : null;
+      if (!t || !f) return;
+      e.preventDefault();
+      takePictures([f], t);
+    });
+    var over = null;
+    var clearOver = function () { if (over) { over.classList.remove("picover"); over = null; } };
+    document.addEventListener("dragover", function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault();                                 // a file dropped on the frame would otherwise open in it
+      var t = picTargetOf(e.target), el = t ? (t.kind === "note" ? $("newnote").closest("section") : $(cardDomId(t.id))) : null;
+      if (el !== over) { clearOver(); if (el) { el.classList.add("picover"); over = el; } }
+    });
+    document.addEventListener("dragleave", function (e) { if (!e.relatedTarget) clearOver(); });
+    document.addEventListener("drop", function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); clearOver();
+      var t = picTargetOf(e.target), fs = imageFiles(e.dataTransfer);
+      if (!t) { showMsg("Drop the picture on a card or on the note box."); return; }
+      if (!fs.length) { setPicMsg(t, "The drop held no picture."); return; }
+      takePictures(fs, t);
+    });
+  }
   function renderNotes() {
     var box = $("nlist"), ab = $("about"), it = noteItem ? items.get(noteItem) : null;
     if (noteItem && !it) noteItem = "";
@@ -2378,6 +2748,10 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     if (it) ab.append(h("span", { class: "grow", text: "About: " + (it.title || it.id) }),
       h("button", { class: "link small", type: "button", text: "Not about a card", onclick: function () { noteItem = ""; render(); } }));
     box.textContent = "";
+    renderBoxPics(notePic);
+    // A board without pictures keeps the layout of the note box as it was: no empty row.
+    $("npic").hidden = notePic.row.hidden;
+    blobSweep();
     Array.from(notes.values()).filter(function (x) { return !x.sent; })
       .sort(function (a, b) { return cmpStamp(a.created, b.created); })
       .forEach(function (x) {
@@ -2411,7 +2785,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     if (timers.has(id)) { clearTimeout(timers.get(id)); timers.delete(id); }
     return saveResponse(id);
   }
-  function saveResponse(id) {
+  // op: a change of the picture list, applied to the list that the write sees (an upload adds, Remove drops).
+  function saveResponse(id, op) {
     seenOne(id);
     var c = cards.get(id);
     if (!c || c.broken || !db) return Promise.resolve();
@@ -2430,8 +2805,9 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       prev = resp.get(id) || null;
       var rev = revOf(c.it);
       // Nothing changed: no write. The same answer on a card with a newer rev is a new answer.
-      if (prev ? prev.choice === choice && prev.note === note && revOf(prev) === rev : !choice && !note) return null;
-      var doc = nextResponse(prev, id, choice, note, rev, nowStamp());
+      var pics = op ? op(picsOf(prev)) : picsOf(prev);
+      if (prev ? prev.choice === choice && prev.note === note && revOf(prev) === rev && picSame(picsOf(prev), pics) : !choice && !note && !pics.length) return null;
+      var doc = nextResponse(prev, id, choice, note, rev, nowStamp(), pics);
       lastDoc.set(id, doc); resp.set(id, doc);
       return db.doc("responses/" + id).set(doc).then(function () {
         lastSaved = savedTime();
@@ -2453,14 +2829,67 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     Array.from(chains.values()).forEach(function (p) { ps.push(p.catch(function () {})); });
     return Promise.all(ps);
   }
+  // ---- the note box. A picture pasted, picked or dropped there waits in boxPics, in page memory, until Add note or Send
+  // writes it into a new note with the text of the box (saveBox). A reload loses it, like typed text. An entry:
+  // { ref: null while it uploads, gone: removed while it uploads, saving: a note write that holds it is on the way }.
+  // The upload runs outside any queue: nothing waits for it.
+  var boxPics = [];
+  function boxReady() { return boxPics.filter(function (e) { return !!e.ref && !e.saving; }); }
+  // The note of the box pictures, written once like a note of Add note: the text of the box and every waiting picture. The
+  // pictures leave the box when the write ends; a failed write gives them back. boxFlight: such a write is on the way.
+  // Meanwhile Add note does nothing, so one tap makes one note, and Send waits for it. The wait ends at PIC_WAIT_MS at the
+  // latest: then Add note and Send work again, and the pictures of the write stay in the box as "Saving" until it ends.
+  // Resolves the note as written, or null.
+  var boxFlight = null;
+  // bySend: Send writes the note, and its batch carries it: no line under the box.
+  function saveBox(t, bySend) {
+    var list = boxReady(), refs = list.map(function (e) { return e.ref; });
+    var id = "n" + idStamp() + "-" + rid(), it = noteItem ? items.get(noteItem) : null;
+    var doc = { id: id, text: t, item: it ? it.id : "", created: nowStamp(), sent: false, batch: "", pics: refs };
+    list.forEach(function (e) { e.saving = true; });
+    $("notestate").textContent = "Saving";
+    var w;
+    try { w = db.doc("notes/" + id).set(doc); } catch (e) { w = Promise.reject(e); }
+    var done = w.then(function () {
+      boxPics = boxPics.filter(function (e) { return list.indexOf(e) < 0; });
+      refs.forEach(function (r) { blobDrop(r.id); });
+      // Text typed into the box while the write was on the way stays in the box.
+      if ($("newnote").value.trim() === t) $("newnote").value = "";
+      noteItem = ""; $("notestate").textContent = bySend ? "" : "Added, goes out with the next batch";
+      return doc;
+    }, function (e) {
+      list.forEach(function (x) { x.saving = false; });
+      $("notestate").textContent = "Not saved: " + errText(e);
+      return null;
+    });
+    var p = new Promise(function (ok) {
+      var timer = setTimeout(function () {
+        $("notestate").textContent = "Still saving after " + PIC_WAIT_MS / 1000 + " seconds. Its pictures stay in the box until the save ends.";
+        ok(null);
+      }, PIC_WAIT_MS);
+      done.then(function (d) { clearTimeout(timer); ok(d); });
+    });
+    boxFlight = p;
+    p.then(function () { if (boxFlight === p) boxFlight = null; schedule(); });
+    schedule();
+    return p;
+  }
   // A note added before meta/config waits in its box and is added once the config is in (applyConfigDoc), with the
   // text the box holds then: the latest text wins. A box emptied meanwhile adds nothing and clears the note state.
   var noteWait = false;
+  // Add note: a note with only text is the note of the text, as it always was. Pictures waiting in the box make the note
+  // of saveBox, with the text. A tap while that note is on the way does nothing.
   function addNote() {
-    var t = $("newnote").value.trim(), waited = noteWait;
+    var t = $("newnote").value.trim(), waited = noteWait, pics = boxReady().length;
     noteWait = false;
-    if (!t || !db) { if (waited) $("notestate").textContent = ""; return; }
+    if (boxFlight) return;
+    if ((!t && !pics) || !db) {
+      if (waited) $("notestate").textContent = "";
+      else if (db && boxPics.some(function (e) { return !e.ref; })) $("notestate").textContent = "A picture is still uploading. Press Add note when it shows.";
+      return;
+    }
     if (!loaded.config) { noteWait = true; $("notestate").textContent = "Saving"; return; }
+    if (pics) { saveBox(t); return; }
     var id = "n" + idStamp() + "-" + rid(), it = noteItem ? items.get(noteItem) : null;
     var doc = { id: id, text: t, item: it ? it.id : "", created: nowStamp(), sent: false, batch: "" };
     $("notestate").textContent = "Saving";
@@ -2468,7 +2897,14 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       $("newnote").value = ""; noteItem = ""; $("notestate").textContent = "Added, goes out with the next batch"; schedule();
     }, function (e) { $("notestate").textContent = "Not saved: " + errText(e); });
   }
-  function removeNote(id) { if (db) db.doc("notes/" + id).delete().catch(function (e) { showMsg(errText(e)); }); }
+  // The files of a note go with it only while they are new here: this page uploaded them (freshIds) and no batch holds the note.
+  function removeNote(id) {
+    if (!db) return;
+    var n = notes.get(id);
+    db.doc("notes/" + id).delete().then(function () {
+      if (n && !Array.from(batches.values()).some(function (b) { return b.noteIds.indexOf(id) >= 0; })) picsOf(n).forEach(function (p) { dropAsset(p.id); });
+    }).catch(function (e) { showMsg(errText(e)); });
+  }
   // "Keep as a note" on a card: one tap adds a note about the card for the next batch, a second tap removes it
   // again. The note shows in the list under the note box with its Remove button. No response is written.
   // A tap between the end of the write and the snapshot with the note must not add a second note. So the mark of a
@@ -2497,8 +2933,13 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   // writes a batch once, with set and a fresh id, and never again: a resend is a new batch.
   function sendGroup(s) {
     var bid = "b" + idStamp() + "-" + rid();
-    var made = nowStamp();
-    return db.doc("batches/" + bid).set(batchDoc(bid, made, s)).then(function () {
+    var made = nowStamp(), cleared = [], ofNote = Object.create(null);
+    // The pictures that this Send carries: from now on no Remove deletes their files. A failed batch write gives them back.
+    s.n.forEach(function (x) { picsOf(x).forEach(function (p) { ofNote[p.id] = true; }); });
+    s.r.concat(s.n).forEach(function (x) { picsOf(x).forEach(function (p) { if (freshIds.delete(p.id)) cleared.push(p.id); }); });
+    var w;
+    try { w = db.doc("batches/" + bid).set(batchDoc(bid, made, s)); } catch (e) { w = Promise.reject(e); }
+    return w.then(function () {
       wakeMine.set(bid, { shown: false, gone: false, seq: wakeSeq });
       // One mark per card of the answers and the controls together.
       var byId = Object.create(null);
@@ -2521,7 +2962,12 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
         return db.doc("notes/" + x.id).update({ sent: true, batch: bid }).then(function () { var nn = notes.get(x.id); if (nn) { nn.sent = true; nn.batch = bid; } });
       }));
       return Promise.all(marks).then(null, function (e) { throw { stage: "mark", bid: bid, e: e }; });
-    }, function (e) { throw { stage: "batch", e: e }; });
+    }, function (e) {
+      // Nothing went out: the pictures are new here again, and a card picture that was removed meanwhile loses its file now.
+      // A picture of a note keeps its file: a note that no snapshot shows yet is not a removed note.
+      cleared.forEach(function (id) { freshIds.add(id); if (!ofNote[id] && !picUsed(id)) dropAsset(id); });
+      throw { stage: "batch", e: e };
+    });
   }
   // ---- wake: Send posts a short comment to Claude in the thread of meta/wake, when the config wake mode has comments.
   // The anchor of a new thread, read at the start of the click (the gesture), before any await.
@@ -2659,7 +3105,14 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     var anchorP = wakeAnchor(), went = false;
     if (sending || !ready()) return;
     sending = true; render();
-    flushAll().then(function () { var s = sendable(); if (s.r.length + s.n.length + s.c.length) { went = true; return sendGroup(s); } }).then(function () { showMsg(""); if (went) wakeAgent(anchorP).then(sentOutcome); }, function (x) {
+    // Pictures waiting in the note box go out too: Send first writes their note, as Add note does, or waits for the one on
+    // the way (at most PIC_WAIT_MS). A picture that still uploads stays in the box. Typed text alone stays in the box.
+    var bp = boxFlight || (boxReady().length ? saveBox($("newnote").value.trim(), true) : null), box = null;
+    (bp ? Promise.all([bp, flushAll()]).then(function (r) { box = r[0]; }) : flushAll()).then(function () {
+      var s = sendable();
+      if (box && !notes.has(box.id)) s.n.push(coerce("note", box));
+      if (s.r.length + s.n.length + s.c.length) { went = true; return sendGroup(s); }
+    }).then(function () { showMsg(""); if (went) wakeAgent(anchorP).then(sentOutcome); }, function (x) {
       if (x && x.stage === "mark") {
         showMsg("Batch " + x.bid + " went out, but some answers were not marked sent: " + errText(x.e) + ". They can go out again.");
         wakeAgent(anchorP).then(function (o) { sentOutcome(o === "sent" || o === "sent_unsaved" || o === "sent_time_unsaved" ? "mark_sent" : o); });
@@ -2746,6 +3199,9 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   $("refresh").addEventListener("click", refresh);
   $("needbox").addEventListener("click", goToNeed);
   $("addnote").addEventListener("click", addNote);
+  notePic = buildPicRow({ kind: "note" });
+  $("npic").append(notePic.row);
+  wirePictures();
   $("launchdev").addEventListener("change", function () { launchOn = $("launchdev").checked; saveLaunch(); render(); });
   // Copy button of a preformatted block. If the clipboard is closed, select the text instead.
   document.addEventListener("click", function (e) {
@@ -2771,6 +3227,11 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   render();
   if (window.claude && window.claude.use) {
     window.claude.use("db").then(start, function () { start(null); });
+    // The assets capability is optional: a board whose artifact does not declare it shows no picture controls.
+    try {
+      var ap = window.claude.use("assets");
+      if (ap && ap.then) ap.then(function (a) { assets = a && typeof a.upload === "function" ? a : null; schedule(); }, function () { assets = null; });
+    } catch (x) { assets = null; }
     setTimeout(commentsLate, COMMENTS_WAIT_MS);
     // A capability that resolves after the 30 s bound is still adopted: the next Send or Wake wakes as normal.
     window.claude.use("comments").then(function (c) { comments = c || null; commentsOff = !c; }, function () { commentsOff = true; });

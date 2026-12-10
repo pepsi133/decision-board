@@ -9,7 +9,7 @@ A private claude.ai artifact with a database. You post cards and guides, the ope
 and presses Send, and the page writes one batch. For one quick question, ask in the terminal instead.
 
 `S` is `scripts/board.mjs` beside this file. `.board/` is a folder in your working tree (the script keeps
-it out of git with its own `.gitignore`, or `check` says why not). The calls `P1` to `P6` are in *Platform execution notes*. Read a reference only when a step names it.
+it out of git with its own `.gitignore`, or `check` says why not). The calls `P1` to `P7` are in *Platform execution notes*. Read a reference only when a step names it.
 
 ## Script rules
 
@@ -96,8 +96,7 @@ Claude Code with the claude.ai `Artifact` and `ArtifactData` tools. Load `Artifa
 `ToolSearch("select:ArtifactData")`. `URL` is the artifact link. If a `P2` result carries a
 `next_cursor`, repeat the call with `"cursor": <next_cursor>` in its `query` until none.
 
-- `P1`, publish: see `references/build.md`, Platform execution notes. Only `P1` loads the skill `artifact-capabilities`; the
-  daily steps (sync, read, ack, watch) use `ArtifactData` alone, never load it and never read the page.
+- `P1`, publish: see `references/build.md`, Platform execution notes. Only `P1` loads `artifact-capabilities`; the daily steps use `ArtifactData` alone, never load it, never read the page.
 - `P2`, dump one collection; the reply has one line per document, with its version:
   `{"action": "list", "url": URL, "collection": "<name>", "out_dir": ".board/dump", "query": {"limit": 1000}}`
 - `P3`, write: `{"action": "batch", "url": URL, "writes": <the printed array>}`.
@@ -108,4 +107,5 @@ Claude Code with the claude.ai `Artifact` and `ArtifactData` tools. Load `Artifa
   (`{"action": "resolve", "url": URL, "thread_id": <its id>}`) and write no reply: at `#send` after handling the answers, on a card last.
 - `P6`, the watcher: the `Agent` tool with `model: "haiku"`, `run_in_background: true`, and as its prompt
   the brief that `node S watch` printed.
+- `P7`, read a picture: `references/pictures.md`.
 - No `ArtifactData`, only MCP db tools: `references/db-tools.md`.
