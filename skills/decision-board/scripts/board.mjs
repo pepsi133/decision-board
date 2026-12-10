@@ -834,7 +834,10 @@ function printWrites(list, log, ctx) {
     for (const g of Array.from(new Set(c.map((w) => w.group).filter(Boolean)))) recoverLines(g, ctx).forEach((l) => log(l));
   });
 }
-const cell = (s) => String(s).replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|");
+// A decisions.md cell: a line break becomes a space, | is escaped, and a control character (ESC, BEL, CR, NUL, DEL, C1, a line
+// separator, a bidi or zero-width control) is written as \uXXXX, as read prints it. Tab stays, as do U+200C and U+200D.
+const cell = (s) => String(s).replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|")
+  .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
 
 // ---- cards
 const CONTENT = ["title", "summary", "evidence", "draft", "draft_label", "options", "recommendation", "kind", "links", "launch"];

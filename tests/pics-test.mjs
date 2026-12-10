@@ -119,4 +119,21 @@ ok("the scripts hold no network client and no asset read: they print the id and 
     assert.ok(!/require\(["']https?["']\)|from ["']node:https?["']|\bfetch\(|node:net|node:dns|XMLHttpRequest|read_asset/.test(s), f);
   }
 });
+ok("decisions.md never holds a raw control character from an answer or a note: ESC, BEL, CR, NUL and bidi overrides are written as \\uXXXX", () => {
+  const evil = "a\u001b[31mred\u0007bell\rcr\u0000nul‮RTL\u2028ls\u007f\u0085c1 | pipe\nline2 \tTab‍";
+  const b = board(batch({ "disk-size": { answer: "Yes\u001b]0;x\u0007", note: evil, rev: 1 } }, { n1: { text: evil, item: "disk-size" } }));
+  dumpOf(b);
+  const a = sh("ack", "b20260105T000000+0000-pppp", "--dump", b.dump, "--state", b.state, "--confirmed");
+  assert.equal(a.code, 0, a.text);
+  // The board now holds the batch as handled; read logs its rows.
+  const bf = path.join(b.dump, "batches", "b20260105T000000+0000-pppp.json"), d = JSON.parse(fs.readFileSync(bf, "utf8"));
+  d.status = "handled"; d.handled_at = "2026-01-05T01:00:00+00:00"; fs.writeFileSync(bf, JSON.stringify(d));
+  const r = sh("read", "--dump", b.dump, "--dumped", "--state", b.state);
+  assert.equal(r.code, 0, r.text);
+  const md = fs.readFileSync(path.join(path.dirname(b.state), "decisions.md"), "utf8");
+  assert.doesNotMatch(md, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029​‎‏‪-‮⁦-⁩﻿]/);
+  assert.equal(md.split("\n").length, 5, "header, separator, two rows, the end: no row broke into two lines\n" + md);
+  assert.match(md, /\\u001b\[31mred\\u0007bell\\u000dcr\\u0000nul\\u202eRTL\\u2028ls\\u007f\\u0085c1 \\\| pipe line2 \tTab‍/);
+  assert.match(md, /Yes\\u001b\]0;x\\u0007/);
+});
 removeTmp(tmp);
