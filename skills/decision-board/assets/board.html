@@ -97,8 +97,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
 button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
 button.link { border: 0; background: none; padding: 2px 4px; min-height: 0; color: var(--accent); }
-/* A finger needs 44px: the jump to the next card, and the one-tap note of a card. */
-@media (pointer: coarse) { #needbox, button.link.keep { min-height: 44px; } }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .blocked, .due { margin: 10px 0; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 6px; min-width: 0; }
@@ -161,6 +159,11 @@ main.in { padding-bottom: 48px; }
 .tag.soon { background: var(--soon-bg); color: var(--soon); }
 .tag.later { background: var(--later-bg); color: var(--later); }
 .tag.good { background: var(--good-bg); color: var(--good); }
+/* Whose move: yours is the filled tag; the agent's and a third party's are outlined, so the two differ in words and in weight. */
+.tag.move.you { background: var(--accent); color: var(--accent-fg); }
+.tag.move.agent, .tag.move.other, .tag.move.info { background: none; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.tag.move { max-width: 100%; overflow-wrap: anywhere; }
+#send { max-width: 100%; overflow-wrap: anywhere; }
 .card > .tags { min-width: 0; }
 .cid { font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 100%; user-select: text; -webkit-user-select: text; }
 .tag.chip { text-transform: none; letter-spacing: 0; font-weight: 500; border-radius: 999px; padding: 1px 9px; }
@@ -247,6 +250,16 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
 .agentnow.stale { opacity: .6; }
 .agentnow .age { color: var(--muted); font-size: 13px; }
 .result { font-size: 13px; border-left: 3px solid var(--line); padding-left: 8px; }
+/* Last in the sheet, so that it wins over every base rule of the same weight. A finger needs 44px in both directions. On a
+   coarse pointer the small controls get a 44 by 44 touch area: the text links of a card (Keep as a note, Free note, Clear
+   choice, Open guide, Wake, Mark all seen), the Copy buttons, the tabs, the tag chips, the selects and the folds. The rows
+   keep wrapping, so a phone gains height only where a control was under 44px. */
+@media (pointer: coarse) {
+  #needbox, button.link, .rich .pre .copy, .draft .dcopy, .tab, .chip[aria-pressed], .ctl select, .ctl button, .snz button, .snz input, .bfold > summary, .grp > summary, details > summary { min-height: 44px; }
+  button.link, .rich .pre .copy, .draft .dcopy, .chip[aria-pressed] { min-width: 44px; }
+  details > summary { align-content: center; }
+  #refresh, #send, #wake, #waketop, #addnote, .slimrow .open, .opt { min-height: 44px; }
+}
 @media (prefers-reduced-motion: no-preference) { .card, .guide, .opt { transition: border-color 0.12s, background 0.12s, box-shadow 0.3s, opacity 0.25s; } }
 </style>
 
@@ -1068,6 +1081,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     return o;
   }
   function ctlOf(it) { var r = resp.get(it.id); return ctlNorm(r && r.controls, revOf(it)); }
+  // The controls as of the last batch that carried them, read at the card's rev: what the agent was told.
+  function ctlSentOf(it) { var r = resp.get(it.id); return ctlNorm(r && r.controls_sent, revOf(it)); }
   // What one Send carries for a card: rev plus only the changed controls; the unchanged enabled place keys ride in
   // keep when a place key changed. null when nothing changed.
   function controlDiff(sent, cur, rev) {
@@ -1101,7 +1116,45 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   // Why a card is in Done (or hidden): the control first, else the answer state ("closed" or "sent").
   function doneReason(it) {
     var c = ctlOf(it);
-    return c.assign === "other" ? "not ours" : c.dismiss ? "dismissed" : c.done ? "done" : stateOf(it);
+    return c.assign === "other" ? "not ours" : c.dismiss ? "dismissed" : c.done ? "done" : closedHow(it) || stateOf(it);
+  }
+  // How a closed card closed, in words (the page never tells these apart by colour alone), or "" for a card that is
+  // not closed. At your request: you set Close in the source and the agent did it. After your answer: a sent answer
+  // is on the card. Else the agent closed it, or the source did, with no answer from you: "no answer from you".
+  var CLOSED_NO_ANSWER = "closed, no answer from you", CLOSED_QUESTION = "closed after your question";
+  function closedHow(it) {
+    if (it.status !== "closed") return "";
+    var r = resp.get(it.id);
+    if (ctlSentOf(it).close) return "closed at your request";
+    if (r && hasResp(r) && r.sent) return isQuestion(it, r) ? CLOSED_QUESTION : "closed, you answered";
+    return CLOSED_NO_ANSWER;
+  }
+  // How many of the cards are closed with no answer from you (the count in the header of the Done group).
+  function noAnswerCount(list) { return list.filter(function (it) { return !ctlDone(it) && closedHow(it) === CLOSED_NO_ANSWER; }).length; }
+  // Whose move a card is: {who: "you" | "agent" | "other" | "info" | "", name, why}. "" is nobody (closed, handled, snoozed,
+  // dismissed, not ours; a snoozed card only while an answer of yours is unsent). Nothing is stored for it: it comes from the
+  // state of the card, its response, its batch and the Assign control (a person of the config is a third party). The
+  // Assign control comes first. A Close request is the agent's move only once it was sent. why is one line.
+  function moveOf(it) {
+    var st = stateOf(it), r = resp.get(it.id), c = ctlOf(it), none = { who: "", name: "", why: "" };
+    if (st === "closed" || cardState(it) === "hidden") return none;
+    if (st === "sent") {
+      var b = r && r.batch ? batches.get(r.batch) : null;
+      return b && isHandled(b) ? none : { who: "agent", name: "", why: "Your answer is sent; the agent has not handled it yet" };
+    }
+    if (ctlDone(it)) return none;
+    if (cardState(it) === "snoozed") return st === "unsent" ? { who: "you", name: "", why: "Your answer is saved but not sent" } : none;
+    if (c.assign === "agent") return { who: "agent", name: "", why: "Assigned to the agent" };
+    if (c.assign && c.assign !== "me") {
+      var p = assignList().filter(function (x) { return x.id === c.assign; })[0];
+      return { who: "other", name: p ? p.label : c.assign, why: "Assigned to " + (p ? p.label : c.assign) };
+    }
+    if (c.close && ctlSentOf(it).close) return { who: "agent", name: "", why: "You asked to close it in the source; the agent does it" };
+    if (st === "waiting") return { who: "agent", name: "", why: "You asked a question; the agent answers" };
+    if (st === "unsent") return { who: "you", name: "", why: "Your answer is saved but not sent" };
+    if (st === "changed") return { who: "you", name: "", why: "The card changed after your answer" };
+    if (c.close) return { who: "you", name: "", why: "Your close request is saved but not sent" };
+    return isInfo(it) ? { who: "info", name: "", why: "Nothing to decide" } : { who: "you", name: "", why: "Waits for your answer" };
   }
   // The day YYYY-MM-DD in cfg.tz that cardState compares a snooze with. render() sets it; the pure part reads no clock.
   var ctlDay = "";
@@ -1375,12 +1428,13 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     return "Source " + x.source + " could not be read" + (when ? " since " + when : "") + (x.reason ? ": " + x.reason : "") + ". Its cards can be out of date.";
   }
 
-  // ---- needs you. A card needs the operator now when it is active, open or changed, and its kind is not info.
-  // An open info card is only for reading: it counts apart, and its kind tag is plain.
+  // ---- needs you. A card needs the operator now when it is active, open or changed, its kind is not info, and its move
+  // (moveOf) is the operator's: the tag on the card is the single source of the count. An unsent answer keeps its own
+  // "Unsent" count. An open info card is only for reading: it counts apart, and its kind tag is plain.
   function isInfo(it) { return kindOf(it) === "info"; }
-  function needsYou(it) { var s = stateOf(it); return (s === "open" || s === "changed") && cardState(it) === "active" && !isInfo(it); }
+  function needsYou(it) { var s = stateOf(it); return (s === "open" || s === "changed") && cardState(it) === "active" && !isInfo(it) && moveOf(it).who === "you"; }
   function needCount() { var n = 0; items.forEach(function (it) { if (needsYou(it)) n++; }); return n; }
-  function infoCount() { return openCount() - needCount(); }
+  function infoCount() { var n = 0; items.forEach(function (it) { var s = stateOf(it); if ((s === "open" || s === "changed") && cardState(it) === "active" && isInfo(it)) n++; }); return n; }
   function kindClass(k) { return isDefaultKind(k) || k === "info" ? "" : " now"; }
   // The ids of the cards that need the operator, in the order of the All tab: group by group. now: the time in ms.
   function needOrder(sorted, now) {
@@ -1557,6 +1611,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     var c = { it: it, n: ++cardSeq };
     c.pri = h("span", { class: "tag" });
     c.state = h("span", { class: "tag" });
+    c.move = h("span", { class: "tag move", hidden: true });
+    c.moveWhy = h("div", { class: "asked", hidden: true });
     c.kind = h("span", { class: "tag" });
     c.due = h("span", { class: "tag", hidden: true });
     // The id of the card, as text that the operator can select and copy. Never a button.
@@ -1587,8 +1643,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     c.about.addEventListener("click", function () { noteItem = c.it.id; render(); $("newnote").focus(); bringIntoView($("about"), false); });
     buildControls(c);
     c.el = h("article", { class: "card", id: cardDomId(it.id), "data-item": it.id },
-      h("div", { class: "tags" }, c.dot, c.pri, c.kind, c.due, c.state, c.cid),
-      c.chead, c.chips, c.asked, c.blocks, c.changed, c.result, c.guide, c.summary, c.draft, c.links, c.launch, c.ev, c.form, c.ta,
+      h("div", { class: "tags" }, c.dot, c.pri, c.kind, c.due, c.state, c.move, c.cid),
+      c.chead, c.chips, c.asked, c.moveWhy, c.blocks, c.changed, c.result, c.guide, c.summary, c.draft, c.links, c.launch, c.ev, c.form, c.ta,
       c.banner, c.ctl, c.snz, c.panel,
       h("div", { class: "foot" }, c.save, h("span", null, c.keep, c.about, c.clear)), c.slimrow);
     c.optKey = null;
@@ -1913,8 +1969,13 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     c.keep.textContent = kept ? "Kept as a note. Undo" : "Keep as a note";
     c.keep.setAttribute("aria-pressed", kept ? "true" : "false");
     var lab = stateLabel(it);
-    c.state.className = "tag" + (lab === "unsent" || lab === "changed" || lab === "waiting" ? " soon" : (lab === "sent" ? " good" : ""));
+    c.state.className = "tag" + (lab === "unsent" || lab === "changed" || lab === "waiting" ? " soon" : (lab === "sent" || lab === "closed, you answered" || lab === "closed at your request" ? " good" : ""));
     c.state.textContent = STATE_TEXT[lab] || lab;
+    var mv = moveOf(it);
+    c.move.hidden = !mv.who;
+    c.move.className = "tag move " + (mv.who || "none");
+    c.move.textContent = mv.who === "you" ? "Your move" : mv.who === "agent" ? cfg.agent + "'s move" : mv.who === "other" ? "Waiting on " + mv.name : mv.who === "info" ? "For your information" : "";
+    c.moveWhy.textContent = mv.why; c.moveWhy.hidden = !mv.why;
     c.el.classList.toggle("done", st === "sent" || st === "closed");
 
     var opts = optionsOf(it);
@@ -2054,7 +2115,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     var box = $("groups"), focused = document.activeElement, want = groups.map(function (g) {
       var x = groupEl(g);
       x.lab.textContent = g.label;
-      x.n.textContent = String(g.cards.length);
+      var na = g.fold ? noAnswerCount(g.cards) : 0;
+      x.n.textContent = String(g.cards.length) + (na ? " · " + na + " closed, no answer from you" : "");
       x.el.hidden = !g.cards.length;
       placeCards(x.list, g.cards, focused);
       return x.el;
