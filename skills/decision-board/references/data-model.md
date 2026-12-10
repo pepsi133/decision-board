@@ -56,7 +56,7 @@ people) in the user file, outside every repository. Each layer is optional, but 
 | `domains` | Hosts a reference guide may load from by `https:`, for example `["docs.example.com"]`. Only the operator adds a host | none |
 | `checks` | Script only, never on the page: regex checks that `sync` runs on each open card, below | none |
 | `standing` | Script only: the words that make `read` flag a note `[standing]`; add words of your language with `"+standing"` | `always`, `never`, `from now on` |
-| `dump_hook` | Script only: `true` lets the plugin's hook save each database read of this board as a dump file (`references/db-tools.md`). The hook reads `.board/config.json` and `.board/config.local.json`, not the user file. `check` says whether it is on | `false` |
+| `dump_hook` | Script only: `true` saves each database read of this board as a dump file (`references/db-tools.md`). Only `.board/config.json` and `.board/config.local.json` count, not the user file. `check` says whether it is on | `false` |
 
 Host rules, for `link_hosts` and `domains`: a host has at least one dot and matches itself and its
 subdomains, on any port. An entry of digits and dots must be a full IPv4 address and matches only
