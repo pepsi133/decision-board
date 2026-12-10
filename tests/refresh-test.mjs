@@ -435,6 +435,19 @@ ok("map: a link at the last component of --out or --details is refused at the wr
   r = go(path.join(BOARD, "fresh-out.json"), "--details", path.join(BOARD, "alias-details.json"));
   assert.deepEqual([r.code, /a link, not a file/.test(r.text), fs.readFileSync(details, "utf8")], [1, true, "keep"], r.text);
 });
+ok("map: a link to an existing file as --out or --details is refused before any write, and no file is created", () => {
+  if (!fs.constants.O_NOFOLLOW) return; // a platform without O_NOFOLLOW has no such link test
+  const real = path.join(BOARD, "pre-target.json");
+  fs.writeFileSync(real, "keep");
+  fs.symlinkSync(real, path.join(BOARD, "pre-link.json"));
+  const go = (out, ...more) => sh(run, "map", put("rows.json", GOOD), "--map", put("map.json", MAP), "--source", "tracker", "--out", out, ...more);
+  const before = fs.readdirSync(BOARD).sort();
+  let r = go(path.join(BOARD, "pre-link.json"));
+  assert.deepEqual([r.code, /^map: --out .*a link, not a file/.test(r.text), fs.existsSync(path.join(BOARD, "pre-link.json.details.json"))], [1, true, false], r.text);
+  r = go(path.join(BOARD, "pre-fresh.json"), "--details", path.join(BOARD, "pre-link.json"));
+  assert.deepEqual([r.code, /^map: --details .*a link, not a file/.test(r.text), fs.existsSync(path.join(BOARD, "pre-fresh.json"))], [1, true, false], r.text);
+  assert.deepEqual([fs.readdirSync(BOARD).sort(), fs.readFileSync(real, "utf8")], [before, "keep"], "nothing created, nothing changed");
+});
 ok("map: a folder as --out or --details is refused with a message, and nothing is written first", () => {
   fs.mkdirSync(path.join(BOARD, "adir"), { recursive: true });
   const go = (out, ...more) => sh(run, "map", put("rows.json", GOOD), "--map", put("map.json", MAP), "--source", "tracker", "--out", out, ...more);

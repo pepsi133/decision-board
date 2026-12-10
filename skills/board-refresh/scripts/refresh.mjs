@@ -215,6 +215,9 @@ function insideBoard(file, option) {
   if (rel === "" || rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel))
     fail(`map: ${option} ${file}: the file must be inside the .board folder of the current directory (${root})`);
   try { if (fs.statSync(file).isDirectory()) fail(`map: ${option} ${file}: a folder, not a file`); } catch (e) { if (e instanceof Error && e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e; }
+  // A link at the last component is refused here, before any write: otherwise the details file of a refused --out would
+  // already be written. A link planted after this check is still refused at the write (writeNoFollow).
+  try { if (fs.lstatSync(file).isSymbolicLink()) fail(`map: ${option} ${file}: a link, not a file; nothing is written`); } catch (e) { if (e instanceof Error && e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e; }
 }
 
 // Write a file through a handle that was opened without following a link at the last path component (O_NOFOLLOW), so a
