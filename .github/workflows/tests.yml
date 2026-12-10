@@ -64,6 +64,8 @@ jobs:
 
       - name: Run plugin tests (node)
         if: ${{ !cancelled() }}
+        env:
+          BOARD_TEST_BASH3_REQUIRED: ${{ matrix.os == 'macos-latest' && '1' || '' }}
         run: |
           failed=""
           for t in tests/*-test.js tests/*-test.mjs; do
