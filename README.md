@@ -41,7 +41,8 @@ config `tz`. The script has no network access. It refuses a card id or a source 
 file as the Rules tab.
 
 Quick controls on a card (assign, snooze, dismiss, close in the source, done, tags) are off until
-the config turns them on. A tap acts on the page at once; the change goes out in the next batch
+the config turns them on. Snooze, Dismiss, Done and the tags act on the page at once; Assign and Close count once they are
+sent. The change goes out in the next batch
 with the answers, `read` prints one `control` line per changed control with the step to take, and
 `ack` applies the ones that only move a card. Only a `close` control or an assign to the agent
 lets the agent write to a source, and only in that one item.
@@ -54,9 +55,9 @@ The header shows "Needs you", the number of open or changed cards that wait for 
 tell you something: they count apart, in grey, as "Info". A tap on "Needs you" goes to the next card
 that waits for you, and a further tap to the one after it. Each card says whose move it is, in words: "Your move"
 (filled tag), or "<agent name>'s move" and "Waiting on <person>" (outlined tags, with one line of reason). The page works it
-out from what it already holds. Assign comes first: a card assigned to the agent or to a person of the config is theirs, whatever its state. Otherwise an open or changed card, or an unsent answer, is yours (a Close request that is saved and not sent stays yours too); an answer that is sent but whose
+out from what it already holds. Assign and Close count only once they are sent: a saved Assign or Close that is not sent yet changes no move tag and no group, and neither "Needs you" nor "Info"; the card counts in "Unsent" and shows the tag "unsent"; an unsent Close says "Close requested, not sent yet". Once an Assign is sent it comes first: a card assigned to the agent or to a person of the config is theirs, whatever its state. Otherwise an open or changed card, or an unsent answer, is yours; an answer that is sent but whose
 batch is not handled, a question you asked, a close that was sent and a card assigned to the agent are the agent's; a card
-assigned to a person of the config waits on that person; closed, handled, dismissed, done and not-ours cards are nobody's, and so is a snoozed card, unless it holds an unsent answer of yours. A plain open card says "Waits for your answer". "Needs you" counts only the open or changed cards whose tag is "Your move"; an unsent answer keeps its tag and counts in "Unsent", not in "Needs you", so a card that waits on the agent or on a person is in neither count.
+assigned to a person of the config waits on that person; closed, handled, dismissed, done and not-ours cards are nobody's, and so is a snoozed card, unless it holds an unsent answer of yours. A plain open card says "Waits for your answer". "Needs you" counts the open or changed cards whose tag is "Your move". A card with an unsent answer counts in "Unsent" and not in "Needs you". A card that waits on the agent or on a person is not in "Needs you" either.
 No card field holds it. In the folded Done section a closed card says how it closed: "closed, no answer from you" (the agent or
 the source closed it), "closed, you answered", "closed after your question" (your only message was a question) or "closed at your request" (a Close request that was sent); the header of the section counts the first kind.
 On a phone (a coarse pointer) the small controls, such as the text links of a card, the Copy buttons, the tabs and the folds,

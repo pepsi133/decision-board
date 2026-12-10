@@ -658,7 +658,7 @@ ok("a closed card names how it closed in words, and a card names whose move it i
   assert.deepEqual([c.move.hidden, c.move.textContent], [false, "Your move"], "a snoozed card with an unsent answer");
   c = show({}, { choice: "Yes", sent: true, batch: "b1" });
   assert.deepEqual([c.move.textContent, c.moveWhy.textContent, c.moveWhy.hidden], ["Coord's move", "Your answer is sent; the agent has not handled it yet", false]);
-  c = show({}, { controls: { rev: 1, assign: "jane" } });
+  c = show({}, { controls: { rev: 1, assign: "jane" }, controls_sent: { rev: 1, assign: "jane" } });
   assert.deepEqual([c.move.textContent, c.moveWhy.textContent], ["Waiting on <b>Jane</b>", "Assigned to <b>Jane</b>"]);
   assert.ok(htmlWrites.every((w) => !w.includes("Jane")), "a label with markup is text");
   Q.items.clear(); Q.resp.clear();

@@ -102,7 +102,7 @@ ok("an unsent control is a label only; isDone: dismiss, done and not ours; not o
   assert.equal(P.stateLabel(s), "unsent");
   P.resp.get("s").controls_sent = P.resp.get("s").controls;
   assert.equal(P.stateLabel(s), "open");
-  board([item("j")], { j: { choice: "Yes", sent: true, controls: { rev: 1, assign: "jane" } } });
+  board([item("j")], { j: { choice: "Yes", sent: true, controls: { rev: 1, assign: "jane" }, controls_sent: { rev: 1, assign: "jane" } } });
   const j = P.items.get("j");
   assert.equal(P.stateOf(j), "sent");
   assert.equal(P.isDone(j), true);
@@ -111,7 +111,7 @@ ok("an unsent control is a label only; isDone: dismiss, done and not ours; not o
   board([item("t")], { t: { controls: { rev: 1, tags_on: ["cost"] } } });
   assert.equal(P.openCount(), 1);
   board([item("d1"), item("d2"), item("o"), item("c", { status: "closed" })],
-    { d1: { controls: { rev: 1, dismiss: true } }, d2: { controls: { rev: 1, done: true } }, o: { controls: { rev: 1, assign: "other" } } });
+    { d1: { controls: { rev: 1, dismiss: true } }, d2: { controls: { rev: 1, done: true } }, o: { controls: { rev: 1, assign: "other" }, controls_sent: { rev: 1, assign: "other" } } });
   const ids = ["d1", "d2", "o"], get = (id) => P.items.get(id);
   assert.deepEqual(ids.map((id) => P.isDone(get(id))), [true, true, true]);
   assert.deepEqual(ids.map((id) => P.cardState(get(id))), ["done", "done", "hidden"]);
@@ -149,7 +149,7 @@ ok("cardState: one parameter; linger keeps a card's old state; a snooze holds un
   P.setCtlDay("2026-11-13");
   const now = Date.UTC(2026, 10, 13, 12);
   board([item("s1", { priority: "now" }), item("d1"), item("o1"), item("s2", { due: "2026-11-13" }), item("d2", { due: "2026-11-13" }), item("d3", { due: "2026-11-13" })], {
-    s1: { controls: { rev: 1, snooze: "2026-11-20" } }, d1: { controls: { rev: 1, dismiss: true } }, o1: { controls: { rev: 1, assign: "other" } },
+    s1: { controls: { rev: 1, snooze: "2026-11-20" } }, d1: { controls: { rev: 1, dismiss: true } }, o1: { controls: { rev: 1, assign: "other" }, controls_sent: { rev: 1, assign: "other" } },
     s2: { controls: { rev: 1, snooze: "2026-11-20" } }, d2: { controls: { rev: 1, dismiss: true } }, d3: { controls: { rev: 1, done: true } },
   });
   const groups = P.groupCards(P.sortedItems(), now), where = (id) => plain(groups.filter((g) => g.cards.some((c) => c.id === id)).map((g) => g.id));
@@ -187,7 +187,7 @@ ok("tagsOf and tagPatch: the card's tags, minus off, plus on; tabs, chips and gr
 ok("Blocked on you, the tab counts and the Open count leave out snoozed, controlled-done and not-ours cards", () => {
   setup();
   board([item("p", { blocks: "x" }), item("s", { blocks: "x" }), item("d", { blocks: "x" }), item("o", { blocks: "x" })],
-    { s: { controls: { rev: 1, snooze: "2099-01-01" } }, d: { controls: { rev: 1, dismiss: true } }, o: { controls: { rev: 1, assign: "other" } } });
+    { s: { controls: { rev: 1, snooze: "2099-01-01" } }, d: { controls: { rev: 1, dismiss: true } }, o: { controls: { rev: 1, assign: "other" }, controls_sent: { rev: 1, assign: "other" } } });
   const sorted = P.sortedItems();
   assert.deepEqual(plain(P.blockedList(sorted).map((it) => it.id)), ["p"]);
   assert.equal(P.openCount(), 1);
@@ -195,11 +195,19 @@ ok("Blocked on you, the tab counts and the Open count leave out snoozed, control
 });
 ok("ctlNote and fmtDay", () => {
   setup();
-  const note = (id, c, x) => { board([item(id, x)], { [id]: { controls: Object.assign({ rev: 1 }, c) } }); return P.ctlNote(P.items.get(id), "2026-11-13"); };
+  const note = (id, c, x) => { board([item(id, x)], { [id]: { controls: Object.assign({ rev: 1 }, c), controls_sent: Object.assign({ rev: 1 }, c.assign || c.close ? c : {}) } }); return P.ctlNote(P.items.get(id), "2026-11-13"); };
   assert.equal(note("a", { assign: "other" }), "Not ours: the agent stops tracking it");
   assert.equal(note("b", { close: true }, { source: "tracker" }), "Close requested: the agent closes it in tracker");
   assert.equal(note("b2", { close: true }), "Close requested: the agent closes it in the source");
   assert.equal(note("b3", { close: true }, { status: "closed" }), "");
+  board([item("u1", { source: "tracker" })], { u1: { controls: { rev: 1, close: true }, controls_sent: { rev: 1 } } });
+  assert.equal(P.ctlNote(P.items.get("u1"), "2026-11-13"), "Close requested, not sent yet");
+  board([item("u2")], { u2: { controls: { rev: 1, assign: "me" }, controls_sent: { rev: 1, assign: "other" } } });
+  assert.equal(P.cardState(P.items.get("u2")), "hidden");
+  assert.equal(P.stateLabel(P.items.get("u2")), "unsent");
+  assert.equal(P.ctlNote(P.items.get("u2"), "2026-11-13"), "Not ours until you send the change");
+  board([item("u3")], { u3: { controls: { rev: 1, assign: "other" }, controls_sent: { rev: 1, assign: "other" } } });
+  assert.equal(P.stateLabel(P.items.get("u3")), "not ours");
   assert.equal(note("c", { dismiss: true }), "Dismissed: it comes back when something new arrives");
   assert.equal(note("d", { done: true }), "Marked done");
   assert.equal(note("e", { snooze: "2026-11-20" }), "Snoozed until " + P.fmtDay("2026-11-20"));

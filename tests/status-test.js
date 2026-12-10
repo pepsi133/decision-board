@@ -162,7 +162,7 @@ ok("dotOn: a card in Done or Not ours shows no dot; an active or snoozed changed
   P.items.clear(); P.resp.clear();
   list.forEach((it) => P.items.set(it.id, it));
   const ctl = (id, x) => P.resp.set(id, Object.assign(P.coerce("response", { choice: "", sent: false, controls: Object.assign({ rev: 1 }, x) }), { itemId: id }));
-  ctl("snz", { snooze: "2026-02-10" }); ctl("done", { done: true }); ctl("other", { assign: "other" });
+  ctl("snz", { snooze: "2026-02-10" }); ctl("done", { done: true }); P.resp.set("other", Object.assign(P.coerce("response", { choice: "", sent: false, controls: { rev: 1, assign: "other" }, controls_sent: { rev: 1, assign: "other" } }), { itemId: "other" }));
   assert.deepEqual(list.map((it) => P.cardState(it)), ["active", "snoozed", "done", "hidden", "done"]);
   assert.deepEqual(list.map((it) => P.dotOn(it, m)), [true, true, false, false, false]);
   assert.equal(P.dotOn(list[0], null), false);

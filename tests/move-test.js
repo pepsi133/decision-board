@@ -13,6 +13,7 @@ function board(list, responses, batches) {
 const ON = { assign: true, snooze: true, dismiss: true, close: true, done: true, tags: true };
 function setup() { P.applyConfig({ tz: "UTC", controls: ON, agent: "Coordinator", people: [{ id: "jane", label: "Jane" }] }); P.setCtlDay("2026-11-13"); }
 const ctl = (x) => ({ controls: Object.assign({ rev: 1 }, x) });
+const sentCtl = (x) => ({ controls: Object.assign({ rev: 1 }, x), controls_sent: Object.assign({ rev: 1 }, x) });
 
 ok("a closed card says in words whether you answered it: no answer, an answer, or a close at your request", () => {
   setup();
@@ -61,7 +62,7 @@ ok("moveOf: the agent's move after a sent answer until its batch is handled, aft
   setup();
   board([item("s1"), item("s2"), item("s3"), item("q"), item("cl", { source_key: "7" }), item("ag")],
     { s1: { choice: "Yes", sent: true, batch: "b1" }, s2: { choice: "Yes", sent: true, batch: "b2" }, s3: { choice: "Yes", sent: true },
-      q: { note: "why?", sent: true }, cl: Object.assign(ctl({ close: true }), { controls_sent: { rev: 1, close: true } }), ag: ctl({ assign: "agent" }) }, { b1: "sent", b2: "handled" });
+      q: { note: "why?", sent: true }, cl: Object.assign(ctl({ close: true }), { controls_sent: { rev: 1, close: true } }), ag: sentCtl({ assign: "agent" }) }, { b1: "sent", b2: "handled" });
   const mv = (id) => P.moveOf(P.items.get(id));
   assert.deepEqual([mv("s1").who, mv("s2").who, mv("s3").who], ["agent", "", "agent"], "a handled batch ends the agent's move; an unknown batch still waits");
   assert.equal(mv("q").why, "You asked a question; the agent answers");
@@ -71,7 +72,7 @@ ok("moveOf: the agent's move after a sent answer until its batch is handled, aft
 ok("moveOf: a person of the config is a third party; closed, dismissed, done, snoozed and not ours are nobody's move", () => {
   setup();
   board([item("j"), item("c", { status: "closed" }), item("d"), item("n"), item("z"), item("x")],
-    { j: ctl({ assign: "jane" }), d: ctl({ dismiss: true }), n: ctl({ done: true }), z: ctl({ snooze: "2026-11-20" }), x: ctl({ assign: "other" }) });
+    { j: sentCtl({ assign: "jane" }), d: ctl({ dismiss: true }), n: ctl({ done: true }), z: ctl({ snooze: "2026-11-20" }), x: sentCtl({ assign: "other" }) });
   const mv = (id) => P.moveOf(P.items.get(id));
   assert.deepEqual([mv("j").who, mv("j").name, mv("j").why], ["other", "Jane", "Assigned to Jane"]);
   assert.deepEqual(["c", "d", "n", "z", "x"].map((id) => mv(id).who), ["", "", "", "", ""]);
@@ -98,9 +99,9 @@ ok("the Needs you count equals the number of operator-move tags among the cards 
     item("jan"), item("que"), item("inf", { kind: "info", options: ["Acknowledge"] }), item("act", { kind: "action", options: undefined }), item("cls"), item("clu"), item("me"),
     item("jun"), item("agc", { rev: 2 }), item("inc", { kind: "info", options: ["Acknowledge"], rev: 2 }), item("iag", { kind: "info", options: ["Acknowledge"] })],
     { chg: { choice: "Yes", sent: true, rev: 1 }, uns: { choice: "Yes" }, snt: { choice: "Yes", sent: true, batch: "bs" }, hnd: { choice: "Yes", sent: true, batch: "bh" },
-      dis: ctl({ dismiss: true }), don: ctl({ done: true }), not: ctl({ assign: "other" }), snz: ctl({ snooze: "2026-11-20" }), agt: ctl({ assign: "agent" }), jan: ctl({ assign: "jane" }),
+      dis: ctl({ dismiss: true }), don: ctl({ done: true }), not: sentCtl({ assign: "other" }), snz: ctl({ snooze: "2026-11-20" }), agt: sentCtl({ assign: "agent" }), jan: sentCtl({ assign: "jane" }),
       que: { note: "why?", sent: true, batch: "bs" }, cls: Object.assign(ctl({ close: true }), sent({ close: true })), clu: ctl({ close: true }), me: ctl({ assign: "me" }),
-      jun: Object.assign({ choice: "Yes" }, ctl({ assign: "jane" })), agc: Object.assign({ choice: "Yes", sent: true, rev: 1 }, ctl({ assign: "agent" })), iag: ctl({ assign: "agent" }) },
+      jun: Object.assign({ choice: "Yes" }, sentCtl({ assign: "jane" })), agc: Object.assign({ choice: "Yes", sent: true, rev: 1 }, sentCtl({ assign: "agent" })), iag: sentCtl({ assign: "agent" }) },
     { bs: "sent", bh: "handled" });
   const all = Array.from(P.items.values());
   const covered = all.filter((it) => ["open", "changed"].includes(P.stateOf(it)) && P.cardState(it) === "active" && !P.isInfo(it));
@@ -111,4 +112,35 @@ ok("the Needs you count equals the number of operator-move tags among the cards 
   for (const id of ["agt", "jan", "cls", "agc"]) assert.equal(P.needsYou(P.items.get(id)), false, id + ": the tag names someone else, so the count leaves it out");
   assert.equal(P.infoCount(), 3, "the Info count is the open info cards, whoever they are assigned to");
   assert.deepEqual([P.stateOf(P.items.get("uns")), P.moveOf(P.items.get("uns")).who, P.needsYou(P.items.get("uns"))], ["unsent", "you", false], "an unsent answer keeps its Your move tag and counts under Unsent, not Needs you");
+});
+
+ok("Assign counts only once sent, like Close: an unsent Assign changes no move, no count, no group; a sent one does", () => {
+  setup();
+  const ids = ["ag", "jn", "no", "me"], assign = { ag: "agent", jn: "jane", no: "other", me: "me" };
+  const unsent = {}, sent = {};
+  ids.forEach((id) => { unsent[id] = ctl({ assign: assign[id] }); sent[id] = sentCtl({ assign: assign[id] }); });
+  board(ids.map((id) => item(id)), unsent);
+  const mv = (id) => P.moveOf(P.items.get(id));
+  assert.deepEqual(ids.map((id) => mv(id).who), ["you", "you", "you", "you"], "an unsent Assign leaves the card your move");
+  assert.deepEqual(ids.map((id) => mv(id).why), Array(4).fill("Waits for your answer"));
+  assert.deepEqual([P.needCount(), P.infoCount(), P.openCount()], [4, 0, 4], "an unsent Assign changes no count");
+  assert.deepEqual(ids.map((id) => P.cardState(P.items.get(id))), ["active", "active", "active", "active"], "an unsent Not ours hides nothing");
+  assert.deepEqual(ids.map((id) => P.ctlDone(P.items.get(id))), [false, false, false, false]);
+  assert.equal(P.ctlNote(P.items.get("no"), "2026-11-13"), "", "an unsent Not ours has no banner");
+  assert.equal(P.stateLabel(P.items.get("ag")), "unsent", "it shows as a pending control");
+  assert.equal(P.ctlUnsent(P.items.get("ag"), P.resp.get("ag")), true);
+  board(ids.map((id) => item(id)), sent);
+  assert.deepEqual(ids.map((id) => mv(id).who), ["agent", "other", "", "you"], "a sent Assign moves the card; Me stays yours");
+  assert.deepEqual([P.needCount(), P.infoCount()], [1, 0]);
+  assert.deepEqual(ids.map((id) => P.cardState(P.items.get(id))), ["active", "active", "hidden", "active"]);
+  assert.equal(P.ctlNote(P.items.get("no"), "2026-11-13"), "Not ours: the agent stops tracking it");
+  assert.equal(P.doneReason(P.items.get("no")), "not ours");
+  // The other direction: a sent Assign that is taken back and not sent yet still holds until the clearing is sent.
+  board([item("ag"), item("no")], {
+    ag: { controls: { rev: 1, assign: "" }, controls_sent: { rev: 1, assign: "agent" } },
+    no: { controls: { rev: 1, assign: "" }, controls_sent: { rev: 1, assign: "other" } } });
+  assert.deepEqual([mv("ag").who, mv("no").who, P.cardState(P.items.get("no"))], ["agent", "", "hidden"]);
+  assert.equal(P.needCount(), 0);
+  board([item("ag"), item("no")], { ag: sentCtl({ assign: "" }), no: sentCtl({ assign: "" }) });
+  assert.deepEqual([mv("ag").who, mv("no").who, P.needCount()], ["you", "you", 2], "once the clearing is sent, the card is yours again");
 });

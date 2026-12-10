@@ -321,7 +321,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   var cards = new Map();      // itemId -> {el, n, ...refs}. n is the card number, the source of every DOM id of the card.
   var timers = new Map();     // itemId -> debounce timer
   var lingerUntil = new Map();   // itemId -> {until: ms, state: the cardState before the tap}
-  var LINGER_MS = 4000;          // done, dismiss, Not ours and snooze keep the card in place this long, with Undo
+  var LINGER_MS = 4000;          // done, dismiss and snooze keep the card in place this long, with Undo
   // The agent's status (meta/status, coerced) and this viewer's seen map of cards (id -> updated; null: first visit).
   var agentStatus = null, seenCards = null; var CKEY = "decision-board-cards-seen-v1";
   // Launch keys show on a device only when its switch is on. Without a stored choice a device with a mouse starts on, a phone off.
@@ -1112,11 +1112,13 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     return doc;
   }
   // A control moved the card out of the open cards: dismissed, marked done, or Not ours.
-  function ctlDone(it) { var c = ctlOf(it); return c.dismiss || c.done || c.assign === "other"; }
+  // Assign counts only once sent, like Close: assignOf is the assignee the agent was told, an unsent Assign is a pending control.
+  function assignOf(it) { return ctlSentOf(it).assign; }
+  function ctlDone(it) { var c = ctlOf(it); return c.dismiss || c.done || assignOf(it) === "other"; }
   // Why a card is in Done (or hidden): the control first, else the answer state ("closed" or "sent").
   function doneReason(it) {
     var c = ctlOf(it);
-    return c.assign === "other" ? "not ours" : c.dismiss ? "dismissed" : c.done ? "done" : closedHow(it) || stateOf(it);
+    return assignOf(it) === "other" ? "not ours" : c.dismiss ? "dismissed" : c.done ? "done" : closedHow(it) || stateOf(it);
   }
   // How a closed card closed, in words (the page never tells these apart by colour alone), or "" for a card that is
   // not closed. At your request: you set Close in the source and the agent did it. After your answer: a sent answer
@@ -1136,7 +1138,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   // state of the card, its response, its batch and the Assign control (a person of the config is a third party). The
   // Assign control comes first. A Close request is the agent's move only once it was sent. why is one line.
   function moveOf(it) {
-    var st = stateOf(it), r = resp.get(it.id), c = ctlOf(it), none = { who: "", name: "", why: "" };
+    var st = stateOf(it), r = resp.get(it.id), c = ctlOf(it), asg = assignOf(it), none = { who: "", name: "", why: "" };
     if (st === "closed" || cardState(it) === "hidden") return none;
     if (st === "sent") {
       var b = r && r.batch ? batches.get(r.batch) : null;
@@ -1144,10 +1146,10 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     }
     if (ctlDone(it)) return none;
     if (cardState(it) === "snoozed") return st === "unsent" ? { who: "you", name: "", why: "Your answer is saved but not sent" } : none;
-    if (c.assign === "agent") return { who: "agent", name: "", why: "Assigned to the agent" };
-    if (c.assign && c.assign !== "me") {
-      var p = assignList().filter(function (x) { return x.id === c.assign; })[0];
-      return { who: "other", name: p ? p.label : c.assign, why: "Assigned to " + (p ? p.label : c.assign) };
+    if (asg === "agent") return { who: "agent", name: "", why: "Assigned to the agent" };
+    if (asg && asg !== "me") {
+      var p = assignList().filter(function (x) { return x.id === asg; })[0];
+      return { who: "other", name: p ? p.label : asg, why: "Assigned to " + (p ? p.label : asg) };
     }
     if (c.close && ctlSentOf(it).close) return { who: "agent", name: "", why: "You asked to close it in the source; the agent does it" };
     if (st === "waiting") return { who: "agent", name: "", why: "You asked a question; the agent answers" };
@@ -1166,6 +1168,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   // The text key of a card's state tag: the reason in Done, "unsent" for an unsent control, else the answer state.
   function stateLabel(it) {
     var cs = cardState(it);
+    if (cs === "hidden" && ctlUnsent(it, resp.get(it.id))) return "unsent";
     if (cs === "done" || cs === "hidden") return doneReason(it);
     var st = stateOf(it);
     if (st !== "closed" && st !== "changed" && ctlUnsent(it, resp.get(it.id))) return "unsent";
@@ -1174,8 +1177,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   // The banner of a card, or "".
   function ctlNote(it, today) {
     var c = ctlOf(it);
-    if (c.assign === "other") return "Not ours: the agent stops tracking it";
-    if (c.close && it.status !== "closed") return "Close requested: the agent closes it in " + (str(it.source) || "the source");
+    if (assignOf(it) === "other") return c.assign === "other" ? "Not ours: the agent stops tracking it" : "Not ours until you send the change";
+    if (c.close && it.status !== "closed") return ctlSentOf(it).close ? "Close requested: the agent closes it in " + (str(it.source) || "the source") : "Close requested, not sent yet";
     if (c.dismiss) return "Dismissed: it comes back when something new arrives";
     if (c.done) return "Marked done";
     if (c.snooze > today) return "Snoozed until " + fmtDay(c.snooze);
@@ -1335,7 +1338,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   function cardState(it) {
     var held = lingerOf(it.id);
     if (held) return held;
-    if (ctlOf(it).assign === "other") return "hidden";
+    if (assignOf(it) === "other") return "hidden";
     if (isDone(it)) return "done";
     return isSnoozed(it, ctlDay) ? "snoozed" : "active";
   }
@@ -1670,8 +1673,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     c.chead = h("div", { class: "chead" }, c.gut, c.title);
     c.assign = h("select", { "aria-label": "Assign" });
     c.assign.addEventListener("change", function () {
-      var was = ctlOf(c.it).assign, v = c.assign.value;
-      setControl(c, { assign: v }, v === "other" ? { assign: was } : null);
+      setControl(c, { assign: c.assign.value }, null);
     });
     c.snzBtn = h("button", { type: "button", "aria-expanded": "false" });
     c.snzBtn.addEventListener("click", function () { c.snzOpen = true; render(); });
@@ -1791,11 +1793,11 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     b.lab = lab; b.hint = hint2;
     return b;
   }
-  // A control tap: save at once; a card that this moves to Snoozed, Done or Not ours stays in place for LINGER_MS, with Undo.
+  // A control tap: save at once; a card that this moves to Snoozed or Done stays in place for LINGER_MS, with Undo.
   function setControl(c, patch, undo) {
     var id = c.it.id;
-    // A tap that cannot move the card (tags, or an assign other than "other") keeps a running linger and its Undo.
-    var quiet = Object.keys(patch).every(function (k) { return k === "tags_on" || k === "tags_off" || (k === "assign" && patch.assign !== "other"); });
+    // A tap that cannot move the card (tags, or an assign: it counts only once sent) keeps a running linger and its Undo.
+    var quiet = Object.keys(patch).every(function (k) { return k === "tags_on" || k === "tags_off" || k === "assign"; });
     if (quiet) { saveControls(id, patch); render(); return; }
     var before = cardState(c.it);                 // a lingering card reports the state it keeps
     lingerUntil.delete(id);
@@ -2214,7 +2216,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     box.append(list);
   }
   // Not ours: the cards the operator set to "Not ours", out of every group. One folded line at the end of the tab
-  // opens them; the Assign select of a card there brings it back.
+  // opens them; the Assign select of a card there brings it back once the change is sent.
   function renderNotOurs(rows) {
     var box = $("notours");
     box.hidden = !rows.length;

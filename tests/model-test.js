@@ -59,7 +59,7 @@ ok("needs you: active cards that are open or changed and not of kind info; open 
   assert.deepEqual(["decision", "action", "info"].map(P.kindClass), ["", " now", ""], "the kind tag of an info card is plain");
   // A snoozed card and a card set to Not ours need nobody now.
   P.applyConfig({ controls: { snooze: true, assign: true } }); P.setCtlDay("2026-11-13");
-  board([item("z"), item("n"), item("o")], { z: { choice: "", controls: { rev: 1, snooze: "2026-11-20" } }, n: { choice: "", controls: { rev: 1, assign: "other" } } });
+  board([item("z"), item("n"), item("o")], { z: { choice: "", controls: { rev: 1, snooze: "2026-11-20" } }, n: { choice: "", controls: { rev: 1, assign: "other" }, controls_sent: { rev: 1, assign: "other" } } });
   assert.deepEqual([P.needCount(), P.infoCount()], [1, 0]);
   P.applyConfig(null);
   board([], {});
