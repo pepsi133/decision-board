@@ -50,9 +50,18 @@ The agent says what it does with `status`: one small write that the page shows a
 greyed when it is old. `ack --result` puts one line under a card, saying what the agent did with the
 answer. A dot marks a card the agent changed since you last marked it seen.
 
-The header shows "Needs you", the number of cards that wait for you now. Cards of kind `info` only
+The header shows "Needs you", the number of open or changed cards that wait for you now: the ones whose card says "Your move" (see below). Cards of kind `info` only
 tell you something: they count apart, in grey, as "Info". A tap on "Needs you" goes to the next card
-that waits for you, and a further tap to the one after it. "Keep as a note" on a card adds a note about
+that waits for you, and a further tap to the one after it. Each card says whose move it is, in words: "Your move"
+(filled tag), or "<agent name>'s move" and "Waiting on <person>" (outlined tags, with one line of reason). The page works it
+out from what it already holds. Assign comes first: a card assigned to the agent or to a person of the config is theirs, whatever its state. Otherwise an open or changed card, or an unsent answer, is yours (a Close request that is saved and not sent stays yours too); an answer that is sent but whose
+batch is not handled, a question you asked, a close that was sent and a card assigned to the agent are the agent's; a card
+assigned to a person of the config waits on that person; closed, handled, dismissed, done and not-ours cards are nobody's, and so is a snoozed card, unless it holds an unsent answer of yours. A plain open card says "Waits for your answer". "Needs you" counts only the open or changed cards whose tag is "Your move"; an unsent answer keeps its tag and counts in "Unsent", not in "Needs you", so a card that waits on the agent or on a person is in neither count.
+No card field holds it. In the folded Done section a closed card says how it closed: "closed, no answer from you" (the agent or
+the source closed it), "closed, you answered", "closed after your question" (your only message was a question) or "closed at your request" (a Close request that was sent); the header of the section counts the first kind.
+On a phone (a coarse pointer) the small controls, such as the text links of a card, the Copy buttons, the tabs and the folds,
+have a touch area of at least 44 by 44 pixels. The page does not put the count of waiting cards in the tab title: a page in the
+artifact frame has a title of its own, and the platform guide documents no way for it to reach the browser tab. "Keep as a note" on a card adds a note about
 that card to the next batch with one tap. It is not an answer, and a second tap takes it back.
 When the agent cannot read a source, it marks the source with `failed`, and a bar at the top names
 the source and the time. The cards of that source stay until the source is read again.
@@ -189,7 +198,7 @@ tests that start the helper as a program load it with a window, so they give the
   the reference sanitizer, and the list of places that write HTML against a small DOM stub.
   `cuts-test.js` checks that features the board does not have stay out of the page and the script. `due-test.js` covers the due dates,
   the week start and the Due today strip, `groups-test.js` the groups and the sort.
-  `controls-test.js` covers the quick controls. `tests/time-test.js` covers the time stamps, the
+  `controls-test.js` covers the quick controls, `move-test.js` how a card closed and whose move it is. `tests/time-test.js` covers the time stamps, the
   zone and DST. They take another page file as their first argument.
 - `tests/board-test.mjs` runs every command of the script against the fixture state and dump in
   `tests/fixtures/` and applies the printed writes to a stand-in database (`tests/fakedb.mjs`),

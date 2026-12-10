@@ -337,14 +337,34 @@ ok("CSS: a long launch key wraps inside its card and is never cut: no nowrap, no
   assert.ok(link && /min-width: 0;/.test(link[1]) && /max-width: 100%;/.test(link[1]), "the row of a key may shrink to the card");
   assert.ok(/^\.links \{[^}]*flex-wrap: wrap;[^}]*min-width: 0;/m.test(css), "the keys wrap to the next line");
 });
-ok("CSS: on a coarse pointer the Needs you button and Keep as a note are 44px high", () => {
+ok("CSS: on a coarse pointer the small controls have a 44 by 44 touch area, and the rule comes after every base rule that sets their size", () => {
   const src = fs.readFileSync(pageFile, "utf8"), css = src.slice(src.indexOf("<style>"), src.indexOf("</style>"));
-  const m = /^@media \(pointer: coarse\) \{ ([^{}]*) \{([^}]*)\} \}$/m.exec(css);
-  assert.ok(m, "one rule inside @media (pointer: coarse)");
-  assert.deepEqual(m[1].split(",").map((x) => x.trim()).sort(), ["#needbox", "button.link.keep"]);
-  assert.match(m[2], /(^|;)\s*min-height: 44px;/);
-  assert.ok(css.indexOf("@media (pointer: coarse)") > css.indexOf("button.link {"), "after the rule that sets min-height: 0 on a link button");
+  const at = css.indexOf("@media (pointer: coarse) {");
+  assert.ok(at > 0 && css.indexOf("@media (pointer: coarse)", at + 1) < 0, "one coarse-pointer block");
+  const block = css.slice(at, css.indexOf("\n}\n", at));
+  const rules = Array.from(block.matchAll(/^  ([^{}\n]+) \{([^}]*)\}$/gm), (r) => [r[1].split(",").map((x) => x.trim()), r[2]]);
+  const sel = (decl) => rules.filter((r) => decl.test(r[1])).flatMap((r) => r[0]);
+  const high = sel(/(^|;)\s*min-height: 44px;/), wide = sel(/(^|;)\s*min-width: 44px;/);
+  for (const s of ["#refresh", "#send", "#addnote", ".slimrow .open", ".opt", "#needbox", "button.link", ".rich .pre .copy", ".draft .dcopy", ".tab", ".chip[aria-pressed]", ".ctl select", ".ctl button", ".snz button", ".snz input", "details > summary"]) assert.ok(high.includes(s), "44px high: " + s);
+  for (const s of ["button.link", ".rich .pre .copy", ".draft .dcopy", ".chip[aria-pressed]"]) assert.ok(wide.includes(s), "44px wide: " + s);
+  assert.ok(!/min-(height|width): (\d|[1-3]\d|4[0-3])px/.test(block), "the block sets nothing under 44px");
+  assert.ok(!/(^|\n)\s*(padding|margin)/.test(block.replace(/align-content/g, "")), "no padding or margin: the layout stays as it is");
+  for (const base of ["button {", ".opt {", ".slimrow .open {", "button.link {", ".tab {", ".chip[aria-pressed] {", ".draft .dcopy {", ".rich .pre .copy {", ".ctl select, .ctl button", ".bfold > summary {", ".grp > summary {"]) assert.ok(at > css.lastIndexOf("\n" + base), "after the base rule " + base);
   assert.ok(src.includes('<button id="needbox" class="need" type="button"'), "the id is on the button");
+});
+ok("CSS: the Your move tag has its own class, filled in both themes; a long unbroken label wraps inside the card", () => {
+  const src = fs.readFileSync(pageFile, "utf8"), css = src.slice(src.indexOf("<style>"), src.indexOf("</style>"));
+  const fill = /^\.tag\.move\.you \{([^}]*)\}/m.exec(css);
+  assert.ok(fill && /background: var\(--accent\);/.test(fill[1]) && /color: var\(--accent-fg\);/.test(fill[1]), "the class move you has a fill");
+  const dark = css.slice(css.indexOf("prefers-color-scheme: dark"), css.indexOf('[data-theme="dark"]'));
+  const dark2 = css.slice(css.indexOf(':root[data-theme="dark"]'));
+  for (const [name, scope] of [["light", css.slice(css.indexOf(":root {"), css.indexOf("@media (prefers-color-scheme: dark)"))], ["dark by system", dark], ["dark by setting", dark2.slice(0, dark2.indexOf("}"))]])
+    assert.ok(/--accent: #[0-9a-f]{6};/.test(scope) && /--accent-fg: #[0-9a-f]{6};/.test(scope), "the fill colours exist in the " + name + " theme");
+  assert.ok(src.includes('c.move.className = "tag move " + (mv.who || "none")') && src.includes('mv.who === "you" ? "Your move"'), "the tag gets the class of whose move it is");
+  const mv = /^\.tag\.move \{([^}]*)\}/m.exec(css);
+  assert.ok(mv && /overflow-wrap: anywhere;/.test(mv[1]) && /max-width: 100%;/.test(mv[1]), "the move tag wraps an unbroken label");
+  const send = /^#send \{([^}]*)\}/m.exec(css);
+  assert.ok(send && /overflow-wrap: anywhere;/.test(send[1]) && /max-width: 100%;/.test(send[1]), "the Send button wraps an unbroken agent name");
 });
 ok("draft: the box shows the field as text, and Copy passes the stored field to the clipboard byte for byte", () => {
   const s = "Hi Sam,\r\n\n  indented\tTab  \n```\nnot a fence\n```\n<b>x</b> — ✓  ", c = {};
@@ -584,7 +604,7 @@ ok("a card shows its id in the tag row: plain text with the full id in title, fo
   Q.items.clear();
   const src = fs.readFileSync(pageFile, "utf8");
   assert.ok(src.includes('c.cid = h("span", { class: "cid" });'), "a span: the text can be selected, it is no button");
-  assert.ok(src.includes('h("div", { class: "tags" }, c.dot, c.pri, c.kind, c.due, c.state, c.cid),'), "last in the tag row");
+  assert.ok(src.includes('h("div", { class: "tags" }, c.dot, c.pri, c.kind, c.due, c.state, c.move, c.cid),'), "last in the tag row");
   const css = /\n\.cid \{([^}]*)\}/.exec(src)[1];
   for (const s of ["white-space: nowrap", "overflow: hidden", "text-overflow: ellipsis", "max-width: 100%", "user-select: text", "color: var(--muted)"]) assert.ok(css.includes(s), s);
   htmlWrites.length = 0;
@@ -611,6 +631,47 @@ ok("goToCard unfolds the folded group of the card, then scrolls to it", () => {
   assert.deepEqual(shown.view, [el]);
   fold.remove();
   Q.items.clear(); Q.cards.clear();
+});
+ok("a closed card names how it closed in words, and a card names whose move it is; the text goes in as text", () => {
+  Q.applyConfig({ tz: "UTC", agent: "Coord", people: [{ id: "jane", label: "<b>Jane</b>" }], controls: { assign: true } });
+  Q.items.clear(); Q.resp.clear(); Q.batches.clear(); Q.setCtlDay("2026-11-13");
+  htmlWrites.length = 0;
+  const show = (x, r) => {
+    const it = Q.coerce("item", Object.assign({ id: "m", title: "T", options: ["Yes", "No"] }, x));
+    Q.items.set("m", it); Q.resp.delete("m"); if (r) Q.resp.set("m", Object.assign(Q.coerce("response", r), { itemId: "m" }));
+    const c = cardObj(); Q.buildControls(c); Q.updateCard(c, it);
+    return c;
+  };
+  let c = show({ status: "closed" });
+  assert.deepEqual([c.state.textContent, c.move.hidden, c.moveWhy.hidden], ["closed, no answer from you", true, true]);
+  assert.ok(!/good/.test(c.state.getAttribute("class")), "no answer: the plain tag");
+  c = show({ status: "closed" }, { choice: "Yes", sent: true });
+  assert.deepEqual([c.state.textContent, /good/.test(c.state.getAttribute("class"))], ["closed, you answered", true]);
+  c = show({});
+  assert.deepEqual([c.move.hidden, c.move.textContent, /you/.test(c.move.getAttribute("class")), c.moveWhy.hidden], [false, "Your move", true, false]);
+  assert.equal(c.moveWhy.textContent, "Waits for your answer");
+  c = show({ status: "closed" }, { note: "why?", sent: true });
+  assert.equal(c.state.textContent, "closed after your question");
+  c = show({ status: "closed" }, { controls: { rev: 1, close: true } });
+  assert.equal(c.state.textContent, "closed, no answer from you", "a Close that was never sent is no request");
+  c = show({}, { choice: "Yes", controls: { rev: 1, snooze: "2026-11-20" } });
+  assert.deepEqual([c.move.hidden, c.move.textContent], [false, "Your move"], "a snoozed card with an unsent answer");
+  c = show({}, { choice: "Yes", sent: true, batch: "b1" });
+  assert.deepEqual([c.move.textContent, c.moveWhy.textContent, c.moveWhy.hidden], ["Coord's move", "Your answer is sent; the agent has not handled it yet", false]);
+  c = show({}, { controls: { rev: 1, assign: "jane" } });
+  assert.deepEqual([c.move.textContent, c.moveWhy.textContent], ["Waiting on <b>Jane</b>", "Assigned to <b>Jane</b>"]);
+  assert.ok(htmlWrites.every((w) => !w.includes("Jane")), "a label with markup is text");
+  Q.items.clear(); Q.resp.clear();
+});
+ok("the Done group says how many of its cards closed with no answer from you", () => {
+  ids.groups = new El("div"); document.body.appendChild(ids.groups);
+  const a = P.coerce("item", { id: "na1", status: "closed" }), b = P.coerce("item", { id: "na2", status: "closed" });
+  P.items.clear(); P.resp.clear(); P.items.set("na1", a); P.items.set("na2", b);
+  P.resp.set("na2", Object.assign(P.coerce("response", { choice: "Yes", sent: true }), { itemId: "na2" }));
+  P.renderGroups([{ id: "_done", label: "Done", fold: true, cards: [a, b] }, { id: "_other", label: "Open", fold: false, cards: [] }]);
+  assert.equal(P.groupEls.get("_done").n.textContent, "2 · 1 closed, no answer from you");
+  assert.equal(P.groupEls.get("_other").n.textContent, "0");
+  P.items.clear(); P.resp.clear();
 });
 // The card controls with this sandbox's stub elements. Not covered here: the look (CSS, the fold fade, 44 px
 // targets), the phone pickers of the select and date input, the 4 s linger timer (setTimeout is a stub), and the

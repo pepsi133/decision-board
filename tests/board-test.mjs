@@ -4274,5 +4274,39 @@ ok("dump files: a .json document under another name than its own is refused; a p
   assert.equal(readDump(d).col("meta").get("wake").version, 3);
   saveTo(d, "meta/other.txt", getText(3, { x: 1 }));
   assert.throws(() => readDump(d), /In meta\/ the file is config\.txt or status\.txt or wake\.txt or board\.txt|In meta\/ the file is config\.txt/);
+  // A purge copy: the folder that purge wrote (cards/<id>.json holds the card, responses/<id>.json the response with its version).
+  const pg = dumped(b, "purge", "--ids", "old-dns"), keep = path.join(b.board, "purged", /^purge\/(\S+):/.exec(pg.lines[0])[1]);
+  assert.deepEqual(fs.readdirSync(keep).sort(), ["batches", "cards", "responses"].filter((x) => fs.existsSync(path.join(keep, x))), "the folder is the copy that purge wrote");
+  const copy = readDump(keep);
+  assert.deepEqual([Array.from(copy.col("cards").keys()), Array.from(copy.col("responses").keys())], [["old-dns"], ["old-dns"]], "the copy of the card and its response are read");
+  assert.equal(copy.col("cards").get("old-dns").data.id, "old-dns");
+  // A document with no name field is read under the name of its file.
+  saveTo(keep, "guides/nameless.json", JSON.stringify({ version: 4, data: { kind: "text", title: "t" } }));
+  assert.equal(readDump(keep).col("guides").get("nameless").version, 4);
+  saveTo(keep, "responses/nameless.json", JSON.stringify({ version: 1, data: { choice: "No" } }));
+  assert.equal(readDump(keep).col("responses").get("nameless").version, 1, "a response with no itemId too");
+});
+ok("dump files: ids that need encoding in a file name are read under their own id, as .json and as a db_get result", () => {
+  const dir = path.join(tmp, "enc-" + n), data = { choice: "No", note: "", rev: 1, sent: true, batch: "b20260102T000000+0000-aaaa", updated: "2026-01-01T10:00:00+00:00" };
+  saveTo(dir, "responses/a%3Ab.json", JSON.stringify({ version: 2, data: Object.assign({ itemId: "a:b" }, data) }));
+  saveTo(dir, "guides/x%25y.json", JSON.stringify({ version: 1, data: { id: "x%y", kind: "text", title: "t" } }));
+  const got = readDump(dir);
+  assert.deepEqual([Array.from(got.col("responses").keys()), got.col("responses").get("a:b").version, got.col("responses").get("a:b").data.itemId], [["a:b"], 2, "a:b"]);
+  assert.deepEqual([Array.from(got.col("guides").keys()), got.col("guides").get("x%y").data.id], [["x%y"], "x%y"]);
+  // The names a plain colon or a plain percent sign would give name another document: refused with the right file name.
+  saveTo(dir, "responses/a%3Ab.json", JSON.stringify({ version: 2, data: Object.assign({ itemId: "a%b" }, data) }));
+  assert.throws(() => readDump(dir), /the document names itself "a%b", so the file is a%25b\.json, not "a%3Ab\.json"/);
+  saveTo(dir, "responses/a%3Ab.json", JSON.stringify({ version: 2, data: Object.assign({ itemId: "a:b" }, data) }));
+  saveTo(dir, "guides/x%25y.json", JSON.stringify({ version: 1, data: { id: "x:y", kind: "text" } }));
+  assert.throws(() => readDump(dir), /the document names itself "x:y", so the file is x%3Ay\.json, not "x%25y\.json"/);
+  fs.rmSync(path.join(dir, "guides"), { recursive: true });
+  // A db_get result is saved under the encoded id too.
+  fs.rmSync(path.join(dir, "responses"), { recursive: true });
+  saveTo(dir, "responses/a%3Ab.txt", getText(5, Object.assign({ itemId: "a:b" }, data)));
+  saveTo(dir, "guides/x%25y.txt", getText(6, { id: "x%y", kind: "text", title: "t" }));
+  const txt = readDump(dir);
+  assert.deepEqual([txt.col("responses").get("a:b").version, txt.col("guides").get("x%y").version], [5, 6]);
+  saveTo(dir, "responses/zz.txt", getText(5, Object.assign({ itemId: "a:b" }, data)));
+  assert.throws(() => readDump(dir), /In responses\/ the file is a%3Ab\.txt, not "zz\.txt"/, "another name is refused, and the message names the encoded file");
 });
 removeTmp(tmp);

@@ -116,7 +116,7 @@ ok("an unsent control is a label only; isDone: dismiss, done and not ours; not o
   assert.deepEqual(ids.map((id) => P.isDone(get(id))), [true, true, true]);
   assert.deepEqual(ids.map((id) => P.cardState(get(id))), ["done", "done", "hidden"]);
   assert.deepEqual(ids.map((id) => P.doneReason(get(id))), ["dismissed", "done", "not ours"]);
-  assert.equal(P.doneReason(get("c")), "closed");
+  assert.equal(P.doneReason(get("c")), "closed, no answer from you");
   assert.equal(P.stateLabel(get("o")), "not ours");
 });
 ok("cardState: one parameter; linger keeps a card's old state; a snooze holds until the wake day; a rev rise brings a dismissed card back; groups and Due today", () => {

@@ -9,7 +9,7 @@ A published page from a template without these features shows none of them. To r
 ## Needs you and info
 
 The header of the board shows one count, "Needs you". It counts the cards that are open or changed, that
-are not snoozed, and whose `kind` is not `info`. A second grey count, "Info", shows the open info cards.
+are not snoozed, whose `kind` is not `info`, and whose move is the operator's: the tag "Your move" on the card. A card assigned to the agent or to a person, or waiting on the agent, is not counted. A second grey count, "Info", shows the open info cards.
 It hides when there is none.
 
 - Use `kind` `info` for a card that only tells the operator something. Its one option is "Acknowledge".
