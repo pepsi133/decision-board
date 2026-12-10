@@ -28,7 +28,10 @@ which the script reads.
    anchors are `card-<n>`, not `card-<id>`.
 2. Republish only when the page file changes. `node S page` copies `assets/board.html` with the title set, and nothing
    else: cards, answers, guides and the config live in the database (the page reads `meta/config` live), so they never
-   need a republish. A new plugin version or a new title does.
+   need a republish. A new plugin version or a new title does. `node S check` prints `note: stale page` when the page file that `page` built
+   (`.board/board.html`) differs from the page that the plugin ships now (title and line ends do not count): republish with this section. `page` writes no state; the built
+   file is the record, so a board with no built file gets no line, and a page that was built but not published hides the line.
+   After a republish, dump `guides` and run `check --dump` once for the links that the page drops (`references/guides.md`).
 3. From the plugin root (`../..` from the skill folder) run `for t in tests/*-test.*; do node "$t" || break; done`; all must pass.
 4. Keep one long-lived session as the one that republishes a board. A session that published the live version, from
    the same file path, needs no read for its next publish; the publishes of its own subagents pass too.

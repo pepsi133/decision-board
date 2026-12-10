@@ -108,3 +108,4 @@ Claude Code with the claude.ai `Artifact` and `ArtifactData` tools. Load `Artifa
   (`{"action": "resolve", "url": URL, "thread_id": <its id>}`) and write no reply: at `#send` after handling the answers, on a card last.
 - `P6`, the watcher: the `Agent` tool with `model: "haiku"`, `run_in_background: true`, and as its prompt
   the brief that `node S watch` printed.
+- No `ArtifactData`, only MCP db tools: `references/db-tools.md`.

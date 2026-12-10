@@ -26,7 +26,7 @@ const SELF = shq(fileURLToPath(import.meta.url));
 const USAGE = `Usage: node ${SELF} <command> ... [--state <file>]
   page                                      write .board/board.html from the asset, titled "<config title> [DB]"; refuses a missing or generic title
   confirm                                   the array printed last was passed to the database: clear every write that waits for it
-  check [--url <link>] [--confirmed]                      merge the config layers, check them and the state; print the meta/config write when it changed; --url stores the artifact link for watch
+  check [--url <link>] [--dump <dir> --dumped] [--confirmed]   merge the config layers, check them and the state; print the meta/config write when it changed; --url stores the artifact link for watch; --dump: a dump of the guides collection, scanned for links that the page drops
   sync <file> [--source <s>] [<file> [--source <s>]]... [--allow-close]   add and change cards; a --source closes that source's cards its file no longer holds; a source marked failed closes none without --allow-close
   sync --events [--ack <stamp>]             print the events of each source that are not acknowledged, sync by sync: baseline, new, changed, resolved, returned, and in the last line a stamp; writes nothing. --ack <stamp> removes the events that the printing with that stamp held; later ones stay
   failed [<source>... [--reason <text>] | --clear <source>...]   mark sources whose fetch failed, so the board names them; a sync with that --source or --clear removes the mark; no argument lists the marks
@@ -100,7 +100,7 @@ function fail(lines) { throw new Stop([].concat(lines).join("\n")); }
 const SWITCHES = ["archive", "delete", "allow-close", "all", "dumped", "idle", "restart", "confirmed", "events"];
 // The flags each command takes. A new command adds its line here.
 export const FLAGS = {
-  check: ["state", "url", "confirmed"],
+  check: ["state", "url", "confirmed", "dump", "dumped"],
   sync: ["state", "source", "allow-close", "confirmed", "events", "ack"],
   close: ["state", "result", "confirmed"],
   failed: ["state", "reason", "clear", "confirmed"],
@@ -141,7 +141,8 @@ const one = (a, k) => (a[k] && a[k].length ? a[k][a[k].length - 1] : "");
 const words = (a, k) => { const i = a.raw.lastIndexOf("--" + k), out = []; for (let j = i + 1; i >= 0 && j < a.raw.length && !a.raw[j].startsWith("--"); j++) out.push(a.raw[j]); return out.join(" "); };
 
 // ---- dumps: <dir>/<collection>/<doc id>.json. A file holds the fields (as ArtifactData saves them), {version, data}
-// (and maybe id), or the fields with "version" beside them. A version in the file wins; else it comes from
+// (and maybe id), or the fields with "version" beside them. A .txt file in the collection folder is the saved result of a
+// database call (toolReply): the versions are in it, and no --reply is needed for it. A version in the file wins; else it comes from
 // the reply text of the dump call (--reply): its lines - "<id>"  <n> bytes  version <v>  "<path>".
 // Parsed data is copied key by key into a fresh object, never merged, so a key such as "__proto__" cannot
 // change a prototype. A missing folder is an empty collection. only: read just that collection.
@@ -172,7 +173,7 @@ function isWrapped(raw, file) {
 // The version of a dumped document that a write pins. A missing or broken version stops the command.
 function pin(collection, id, ex) {
   if (!ex) return undefined;
-  if (!Number.isInteger(ex.version) || ex.version < 1) fail(`${collection}/${qid(id)}: the dump has no whole-number version. Pass the reply text of the dump call with --reply (a file), or dump again; write nothing until then`);
+  if (!Number.isInteger(ex.version) || ex.version < 1) fail(`${collection}/${qid(id)}: the dump has no whole-number version. Pass the reply text of the dump call with --reply (a file), save the whole database tool result as a .txt file in the dump (references/db-tools.md), or dump again; write nothing until then`);
   return ex.version;
 }
 // The text of --reply: a file. It is the reply of a dump call as it came back; only its
@@ -180,7 +181,69 @@ function pin(collection, id, ex) {
 function replyText(a) {
   const f = one(a, "reply");
   if (!f) return "";
-  try { return fs.readFileSync(f, "utf8"); } catch (e) { fail(`--reply ${shownPath(f)}: cannot read it (${e.code || e.message}). Give the reply text of the dump call, as a file`); }
+  try { return fs.readFileSync(f, "utf8"); } catch (e) { fail(`--reply ${shownPath(f)}: cannot read it (${e.code || e.message}). Give the reply text of the dump call, as a file; with the MCP database tools save each result as a .txt file in the collection folder of the dump and leave --reply out (references/db-tools.md)`); }
+}
+// A saved result of a database tool (db_get, db_list, db_query), unchanged: a JSON summary, then the documents, one JSON
+// object per line, between an opening and a closing tag line, then a reminder. The summary's notice names the tag, which
+// is random for each call. A document is JSON on one line: a line break inside a text is escaped, so no text can make a
+// tag line, end the block early or add a document. Only a line that is exactly the named tag counts. Returns the
+// documents as {id, data, version} (id is "" for db_get, whose result does not carry it), and whether the summary has a
+// nextCursor.
+const TAG_LINE = /^<(untrusted-document-[A-Za-z0-9_-]{1,64})>$/;
+function toolReply(text, shown) {
+  const bad = (why) => fail(`${shown}: ${why}. Save the whole result of the database call, unchanged`);
+  const lines = text.split(/\r?\n/), at = lines.findIndex((l) => TAG_LINE.test(l));
+  const head = lines.slice(0, at < 0 ? lines.length : at);
+  const parse = (s) => { try { const v = JSON.parse(s); return isPlain(v) ? v : null; } catch (e) { return null; } };
+  const sum = parse(head.join("\n").trim()) || head.map(parse).find(Boolean);
+  if (!sum) bad("no JSON summary of a database call before the documents");
+  const get = Object.hasOwn(sum, "exists"), more = typeof sum.nextCursor === "string" && sum.nextCursor !== "", rows = [];
+  if (at >= 0) {
+    const name = TAG_LINE.exec(lines[at])[1], end = lines.indexOf("</" + name + ">", at + 1);
+    // The notice names the tag: compare whole names, so a tag that is a prefix of the named one does not pass.
+    if (!(String(sum.notice).match(/untrusted-document-[A-Za-z0-9_-]+/g) || []).includes(name)) bad("the tag is not the one that the summary names");
+    if (end < 0) bad("the closing tag is missing, so the result is cut off");
+    if (lines.slice(end + 1).some((l) => TAG_LINE.test(l))) bad("more than one result in the file");
+    for (const l of lines.slice(at + 1, end)) if (l.trim()) { const o = parse(l); if (!o) bad("a line between the tags is not a JSON object"); rows.push(o); }
+  }
+  if (Number.isInteger(sum.count) && sum.count !== rows.length) bad(`the summary counts ${sum.count} documents, the file holds ${rows.length}`);
+  if (get) {
+    if (sum.exists !== false && sum.exists !== true) bad("exists is neither true nor false");
+    if (sum.exists !== (rows.length === 1)) bad("the summary and the document lines do not agree");
+    if (more) bad("the document comes in parts (nextCursor); this script reads a document only whole");
+    // A db_list entry is {id, data, version}: a summary with "exists" over such lines is no db_get result.
+    if (rows.some((o) => typeof o.id === "string" && isPlain(o.data) && Object.hasOwn(o, "version"))) bad("the summary is a db_get result, but the lines are db_list entries");
+    return { list: false, more, docs: rows.map((data) => ({ id: "", data, version: sum.version })) };
+  }
+  if (!rows.length && !(sum.count === 0 || (Array.isArray(sum.docs) && !sum.docs.length))) bad("no documents between tags, and the summary does not say that there are none");
+  return { list: true, more, docs: rows.map((o) => {
+    if (typeof o.id !== "string" || !o.id) bad("a document line has no id");
+    if (o.tooLarge === true) bad(`document ${q(o.id)} is too large for a list; this script reads a document only whole`);
+    if (!isPlain(o.data)) bad(`document ${q(o.id)} has no data`);
+    return { id: o.id, data: o.data, version: o.version };
+  }) };
+}
+// A document of the board is a few levels deep. A far deeper one would overflow the stack of a later step, so it is refused
+// here, measured without recursion.
+// The documents of the meta collection (references/data-model.md): config, status, wake, and board (read for the title fallback).
+const META_IDS = ["config", "status", "wake", "board"];
+// The name of a dump document: a file is named after the document id (in a purged/<stamp> folder, the copy of a card is
+// named after the card, so cards/ has no fixed name here). The document's own name field (itemId for a
+// response, id for the others) must agree, so that a document saved under another name cannot stand in for it.
+function nameCheck(name, id, data, wrapperId, shown) {
+  const key = name === "responses" ? "itemId" : "id";
+  if (name === "meta" && !META_IDS.includes(id)) return `${shown}: in meta/ the documents are ${META_IDS.map((x) => x + ".json").join(", ")}`;
+  for (const own of [data[key], wrapperId]) if (typeof own === "string" && own && own !== id) return `${shown}: the document names itself ${q(own)}, so the file is ${fname(own)}.json, not ${q(path.basename(shown))}`;
+  return "";
+}
+function tooDeepCheck(v, shown, limit = 100) {
+  const todo = [[v, 1]];
+  while (todo.length) {
+    const [x, d] = todo.pop();
+    if (!x || typeof x !== "object") continue;
+    if (d > limit) fail(`${shown}: a document nested deeper than ${limit} levels; no document of the board is that deep. Dump the collection again`);
+    for (const k of Object.keys(x)) todo.push([x[k], d + 1]);
+  }
 }
 export function readDump(dir, only, reply = "") {
   if (!dir) fail("--dump <dir> is required");
@@ -195,17 +258,49 @@ export function readDump(dir, only, reply = "") {
   for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
     const sub = path.join(dir, name);
     if (name === "out" || (only && name !== only) || !fs.statSync(sub).isDirectory()) continue;
-    const docs = new Map();
-    for (const f of fs.readdirSync(sub).filter((x) => x.endsWith(".json"))) {
+    const docs = new Map(), pages = [];
+    for (const f of fs.readdirSync(sub).filter((x) => x.endsWith(".json") || x.endsWith(".txt"))) {
+      // A .txt file is the saved result of a database call (toolReply); a db_get result is named by the document id.
+      if (f.endsWith(".txt")) {
+        const shown = shownPath(path.join(sub, f));
+        let text;
+        try { text = fs.readFileSync(path.join(sub, f), "utf8"); } catch (e) { fail("cannot read " + shown + ": " + e.message); }
+        const got = toolReply(text, shown);
+        if (got.list) pages.push(got.more);
+        for (const d of got.docs) {
+          const id = d.id || unname(f.slice(0, -4));
+          // A db_get result is named by the document id. A fixed id (cards/main, meta/config, meta/status) or an id that
+          // the document names itself must match the file name, so a result saved as page1.txt is no document of that name.
+          if (!d.id) {
+            // The field that names a document: a response carries itemId, the others id.
+            const key = name === "responses" ? "itemId" : "id", own = typeof d.data[key] === "string" && d.data[key] ? [d.data[key]] : null;
+            const want = name === "cards" ? [CARDS] : name === "meta" ? META_IDS : own;
+            if (!want) fail(`${shown}: a db_get result in ${name}/ must name its own ${key}, and this document has none, so its file name cannot be checked. Read this collection with a db_list result`);
+            if (!want.includes(id)) fail(`${shown}: a db_get result is saved under the document id. In ${name}/ the file is ${want.map((x) => fname(x) + ".txt").join(" or ")}, not ${q(f)}`);
+          }
+          tooDeepCheck(d.data, shown);
+          if (name === "batches" && !plainId(id)) { skipped++; continue; }
+          if (docs.has(id)) fail(`${name}/${qid(id)}: twice in the dump (${shown})`);
+          docs.set(id, { data: ownCopy(d.data), version: d.version });
+        }
+        continue;
+      }
       // A batch id is printed inside command lines: only a plain id gets in; the others are counted, never shown.
       if (name === "batches" && !plainId(unname(f.slice(0, -5)))) { skipped++; continue; }
       let raw;
       try { raw = JSON.parse(fs.readFileSync(path.join(sub, f), "utf8")); } catch (e) { fail("cannot read " + shownPath(path.join(sub, f)) + ": " + e.message); }
+      tooDeepCheck(raw, shownPath(path.join(sub, f)));
       const wrapped = isWrapped(raw, path.join(sub, f)), data = wrapped ? ownCopy(raw.data) : isPlain(raw) ? ownCopy(raw) : {};
       const version = isPlain(raw) && raw.version !== undefined ? raw.version : listed.get(path.resolve(sub, f));
       if (!wrapped) delete data.version;
-      docs.set(unname(f.slice(0, -5)), { data, version });
+      const id = unname(f.slice(0, -5));
+      const wrong = isPlain(raw) ? nameCheck(name, id, wrapped ? raw.data : raw, wrapped ? raw.id : undefined, shownPath(path.join(sub, f))) : "";
+      if (wrong) fail(wrong + ". Dump the collection again");
+      if (docs.has(id)) fail(`${name}/${qid(id)}: twice in the dump (${shownPath(path.join(sub, f))})`);
+      docs.set(id, { data, version });
     }
+    // A listed page with a nextCursor is not the last: when every saved page has one, a page is missing.
+    if (pages.length && pages.every(Boolean)) fail(`${shownPath(sub)}: every saved page has a nextCursor, so the last page is missing. Call again with the cursor and save that page too`);
     cols.set(name, docs);
   }
   return { dir, col: (n) => cols.get(n) || new Map(), skipped };
@@ -1968,6 +2063,16 @@ function cmdConfirm(a, log) {
 
 // ---- page: the page to publish, titled with the board's own title.
 const TITLE_SUFFIX = " [DB]";
+// The page file that `page` built (<state folder>/board.html) against the page that the plugin ships now: the built copy is the
+// record, so `page` writes no state. The title line and the line ends do not count. No built page, no line. A page that
+// was built but not published hides the line: the script cannot see what the board runs.
+const pageBody = (t) => t.replace(/\r\n/g, "\n").replace(/^<title>[^<]*<\/title>/, "");
+function stalePage(r, a) {
+  let built, shipped;
+  try { built = fs.readFileSync(path.join(r.dir, "board.html"), "utf8"); } catch (e) { return ""; }
+  try { shipped = fs.readFileSync(path.join(HERE, "..", "assets", "board.html"), "utf8"); } catch (e) { return ""; }
+  return pageBody(built) === pageBody(shipped) ? "" : `note: stale page: ${shownPath(rel(path.join(r.dir, "board.html")))} is not the page that the plugin ships now. Republish it: node ${SELF} page${stateArg(a)}, then P1 (references/build.md, "Change the page")`;
+}
 function cmdPage(a, log) {
   const r = new Run(a, { create: true }); r.needConfig();
   const t = String(r.config && isPlain(r.config) && typeof r.config.title === "string" ? r.config.title : "").replace(/\s+/g, " ").replace(/\s*\[DB\]\s*$/i, "").trim();
@@ -2066,6 +2171,9 @@ function wakeProblems(raw) {
 function cmdCheck(a, out) {
   // Its lines wait until no write is refused as unconfirmed: a refusal then stands alone, never after other output.
   const buf = [], log = (l) => buf.push(l), flush = () => buf.splice(0).forEach((l) => out(l));
+  if (a.dump && !a.dumped) fail(`check: no --dumped. Run rm -rf ${shq(path.resolve(one(a, "dump")))}, then P2 guides; once it succeeded, run node ${SELF} check --dump ${shq(path.resolve(one(a, "dump")))} --dumped${stateArg(a)}`);
+  if (a.dumped && !a.dump) fail("check: --dumped goes with --dump <dir>");
+  const guides = a.dump ? readDump(one(a, "dump"), "guides").col("guides") : null;
   const r = new Run(a, { create: true }), errs = [];
   if (a.url) {
     const u = one(a, "url");
@@ -2127,6 +2235,20 @@ function cmdCheck(a, out) {
   const uf = r.load.files[0], ut = uf.exists ? inGitTree(uf.file) : "";
   if (ut) log(`note: the user config ${tilde(uf.file)} is inside the git work tree ${ut}: keep it out of every repository`);
   if (!P.cfg.link_hosts.length) log("note: config link_hosts: none, so sync refuses every card link. A card needs no link");
+  // The published guides of the dump: a link of a reference guide that the page drops (guide links must be on link_hosts).
+  if (guides) {
+    let hits = 0, shown = 0;
+    for (const [id, x] of guides) {
+      const doc = plain(P.coerce("guide", x.data));
+      if (doc.kind !== "reference") continue;
+      for (const p of refLinkProblems(doc)) { hits++; if (shown < 50) { shown++; log(`note: guide ${qid(id)}: ${p}`); } }
+    }
+    if (hits > shown) log(`note: ${hits - shown} more dropped guide links`);
+    log(`guides: ${guides.size} in the dump, ${hits} dropped links${hits ? ". Post each affected guide again with a link that the page keeps" : ""}`);
+  }
+  // Only check prints this note, among its notes and before any write: the lines of the other commands are parsed or passed on.
+  const sp = stalePage(r, a);
+  if (sp) log(sp);
   const rl = rulesLine(rs, "check", a);
   if (rl) log(rl);
   // A source that stays marked failed is named on every check, so that it is not forgotten.

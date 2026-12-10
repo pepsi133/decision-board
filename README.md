@@ -193,7 +193,9 @@ tests that start the helper as a program load it with a window, so they give the
   zone and DST. They take another page file as their first argument.
 - `tests/board-test.mjs` runs every command of the script against the fixture state and dump in
   `tests/fixtures/` and applies the printed writes to a stand-in database (`tests/fakedb.mjs`),
-  which refuses a write pinned to the wrong version as the real one does.
+  which refuses a write pinned to the wrong version as the real one does. It also reads the saved result of a
+  database tool call (`db_get`, `db_list`, `db_query`) as a dump file, with hostile text inside the documents, and checks
+  the stale-page line and the scan of published guides for dropped links.
 - `tests/loss-test.mjs` covers the cases where a write could drop a card, a close or an answer
   without a message: two state files in one folder, a refused purge or ack.
 - `tests/refresh-test.mjs` tests the `board-refresh` skill and its output against `sync`.
