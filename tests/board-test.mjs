@@ -3994,7 +3994,7 @@ ok("events: the list keeps the last 10 syncs of a source; older ones merge into 
   assert.deepEqual(state(c).events.tracker[0], at({ merged: 2, new: ["x"], resolved: ["x"] }));
   assert.equal(stored(c)[0], head("tracker", ", with 1 earlier sync merged into it"));
 });
-ok("events: a state of the older shape, one object for each source, is read as one entry with no time; the next sync adds to it", () => {
+ok("events: a state whose events hold one object for each source is read as one entry with no time; the next sync adds to it", () => {
   const b = fresh();
   apply(b, src(b, [yn("t1"), yn("t2")], "tracker"));
   setState(b, (st) => { st.events = { tracker: { new: ["t2"], resolved: ["t0"] }, mail: { baseline: 4 }, chat: {} }; });

@@ -210,6 +210,7 @@ function realLoose(p) {
 function insideBoard(file, option) {
   if (String(file).split("/").flatMap((s) => s.split(path.sep)).includes(".."))
     fail(`map: ${option} ${file}: a path with .. is refused`);
+  if (/[\\/]$/.test(String(file)) || String(file).split("/").flatMap((s) => s.split(path.sep)).pop() === ".") fail(`map: ${option} ${file}: a folder, not a file`);
   const root = realLoose(".board"), rel = path.relative(root, realLoose(file));
   if (rel === "" || rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel))
     fail(`map: ${option} ${file}: the file must be inside the .board folder of the current directory (${root})`);
