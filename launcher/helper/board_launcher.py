@@ -61,7 +61,13 @@ NOTE_INTERVAL = 30.0
 # The value of "note" in the reply of a dry run. A dry run takes no slot of the message windows and
 # shows no window, so it cannot suppress the window of a real failure that comes after it.
 DRY_NOTE = "dry-run"
+# The confirm window waits ASK_SECONDS for a text of up to ASK_SHORT characters, then ASK_STEP seconds more for each further
+# ASK_BLOCK characters that it started, at most ASK_MAX seconds. ask_seconds() is the one source for both platforms.
 ASK_SECONDS = 30
+ASK_SHORT = 400
+ASK_BLOCK = 100
+ASK_STEP = 10
+ASK_MAX = 120
 # The most characters of the command and the folder in the question window. A longer entry does not open, because the
 # window would have to cut it.
 SHOWN_LIMIT = 1000
@@ -121,19 +127,32 @@ ASK_SCRIPT = """on run argv
   set answer to display dialog (item 1 of argv) with title "Board Launcher" buttons {"Cancel", "OK"} default button "Cancel" cancel button "Cancel" giving up after %d
   if gave up of answer then return "TIMEOUT"
   return button returned of answer
-end run""" % ASK_SECONDS
+end run"""  # %d: ask_seconds(text)
 # The window has the buttons OK and Cancel (1), a question mark (32), and Cancel as the default button (256).
 # No letter key answers it, and Enter and Space press Cancel. Popup returns 1 for OK only, and -1 at the end of the wait.
 # PowerShell ends with ASK_OK for OK and with ASK_TIMEOUT for the end of the wait. An error of PowerShell
 # ends with 1, so 1 is not a yes. Cancel and each other result end with 2.
 ASK_OK = 73
 ASK_TIMEOUT = 74
-ASK_POWERSHELL = ("$r = (New-Object -ComObject WScript.Shell).Popup($env:BOARD_LAUNCHER_NOTE, %d, 'Board Launcher', 1 + 32 + 256);"
-                  " if ($r -eq 1) { exit %d } elseif ($r -eq -1) { exit %d } else { exit 2 }") % (ASK_SECONDS, ASK_OK, ASK_TIMEOUT)
+# The one %d that is left is the wait in seconds: ask_seconds(text).
+ASK_POWERSHELL = ("$r = (New-Object -ComObject WScript.Shell).Popup($env:BOARD_LAUNCHER_NOTE, %%d, 'Board Launcher', 1 + 32 + 256);"
+                  " if ($r -eq 1) { exit %d } elseif ($r -eq -1) { exit %d } else { exit 2 }") % (ASK_OK, ASK_TIMEOUT)
 # The answers of dialog(). None means that no window can show.
 ANSWER_OK, ANSWER_CANCEL, ANSWER_TIMEOUT = "ok", "cancel", "timeout"
 # The log text of an answer that did not open the entry.
-DECLINED = {ANSWER_CANCEL: "cancelled", ANSWER_TIMEOUT: "no answer in %d s" % ASK_SECONDS}
+DECLINED = (ANSWER_CANCEL, ANSWER_TIMEOUT)
+
+
+def ask_seconds(message):
+    """The seconds that the confirm window waits: ASK_SECONDS for a text of up to ASK_SHORT characters, then ASK_STEP more
+    for each further ASK_BLOCK characters that the text has started, and never more than ASK_MAX."""
+    blocks = -(-max(len(message) - ASK_SHORT, 0) // ASK_BLOCK)
+    return min(ASK_SECONDS + ASK_STEP * blocks, ASK_MAX)
+
+
+def declined_text(reply, message):
+    """The log text of an answer that did not open the entry."""
+    return "cancelled" if reply == ANSWER_CANCEL else "no answer in %d s" % ask_seconds(message)
 
 # Keeps the tab open when the command fails, so that the operator sees why.
 TAB_SHELL = '"$@"; s=$?; if [ "$s" -ne 0 ]; then echo "board-launcher: the command ended with status $s"; read -r _; fi'
@@ -574,6 +593,7 @@ def load_config():
     cfg["terminal"] = terminal
     cfg["wsl_distro"] = text(raw["wsl_distro"], "wsl_distro", DISTRO_RE) if "wsl_distro" in raw else None
     cfg["wt_path"] = text(raw["wt_path"], "wt_path") if "wt_path" in raw else None
+    need(cfg["wt_path"] is None or os.path.isabs(cfg["wt_path"]), "wt_path must be an absolute path: it starts with /, for example /mnt/c/Tools/wt.exe")
     need(cfg["wt_path"] is None or os.path.basename(cfg["wt_path"]) == "wt.exe", "wt_path must be the path of wt.exe")
     cfg["ide_command"] = words(raw["ide_command"], "ide_command") if "ide_command" in raw else None
     agents = raw.get("agents", {"claude": ["claude"]})
@@ -721,6 +741,39 @@ def problems(cfg):
     return found
 
 
+def runnable(path):
+    """True when path is an existing executable file (not a folder, not a broken link, not a file without the x bit)."""
+    return os.path.isfile(str(path)) and os.access(str(path), os.X_OK)
+
+
+def absent_programs(cfg, terminal_used=True):
+    """The programs that a launch starts besides the program of the entry, and that this computer lacks: (role, program).
+
+    The roles are "confirm window" (powershell.exe on Windows with WSL, osascript on macOS) and "terminal"
+    (not for an ide entry, which opens no tab). The check starts nothing.
+    """
+    found = []
+    if is_wsl():
+        if not powershell_path():
+            found.append(("confirm window", "powershell.exe"))
+    elif sys.platform == "darwin" and not runnable(OSASCRIPT):
+        found.append(("confirm window", OSASCRIPT))
+    terminal = cfg["terminal"]
+    if terminal_used and terminal is not None:
+        if terminal == "windows-terminal":
+            first = "wt.exe"
+            there = wt_program(cfg)
+            there = runnable(there) if cfg["wt_path"] else there
+        elif terminal == "iterm":
+            first, there = "osascript", shutil.which("osascript")
+        else:
+            first = terminal["argv"][0]
+            there = runnable(first) if os.path.isabs(first) else shutil.which(first)
+        if not there:
+            found.append(("terminal", first))
+    return found
+
+
 def describe(cfg):
     """The lines of --check about the entries: what each one runs, where, and if a question comes first.
 
@@ -839,6 +892,9 @@ def check():
                 print("missing folder: %s needs %s" % (entry, plain(detail)))
             else:
                 print("absent program: %s needs %s, which is not on PATH" % (entry, plain(detail)))
+        lacking = absent_programs(cfg, any(cfg[a] for a in ACTIONS if a != "ide"))
+        for role, program in lacking:
+            print("absent program: the %s needs %s, which was not found" % (role, plain(program)))
         silent = not has_window()
         if silent:
             print("no confirm window: this system can show none, and every entry asks first, so no entry can open here. Use Windows with WSL or macOS.")
@@ -1074,22 +1130,23 @@ def dialog(message, ask):
     shows the window.
     """
     env = dict(os.environ)
+    wait = ask_seconds(message)
     if is_wsl():
         powershell = powershell_path()
         if not powershell:
             return None
-        argv = [powershell, "-NoProfile", "-NonInteractive", "-Command", ASK_POWERSHELL if ask else NOTE_POWERSHELL]
+        argv = [powershell, "-NoProfile", "-NonInteractive", "-Command", ASK_POWERSHELL % wait if ask else NOTE_POWERSHELL]
         # The text goes through the environment, so that no quoting rule of PowerShell applies to it.
         env["BOARD_LAUNCHER_NOTE"] = message
         env["WSLENV"] = ":".join(filter(None, [env.get("WSLENV"), "BOARD_LAUNCHER_NOTE"]))
     elif sys.platform == "darwin":
-        argv = [OSASCRIPT, "-e", ASK_SCRIPT if ask else NOTE_SCRIPT, message]
+        argv = [OSASCRIPT, "-e", ASK_SCRIPT % wait if ask else NOTE_SCRIPT, message]
     else:
         return None
     try:
         # The helper waits, because its end can take the window with it.
         done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              env=env, timeout=ASK_SECONDS + 30, cwd="/mnt/c" if is_wsl() and os.path.isdir("/mnt/c") else None)
+                              env=env, timeout=wait + 30, cwd="/mnt/c" if is_wsl() and os.path.isdir("/mnt/c") else None)
     except (OSError, subprocess.SubprocessError):
         return None
     if is_wsl():
@@ -1344,7 +1401,7 @@ def from_url(args):
         raise
     if declined:
         why = Refused("not confirmed")
-        why.detail = DECLINED[reply]
+        why.detail = declined_text(reply, message)
         why.entry = "%s/%s" % (action, target)
         raise why
     try:
@@ -1460,7 +1517,11 @@ def main(args):
             argv, cwd = run_in_tab(args[1:])
             return answer("ok", "dry run", argv=argv, cwd=cwd)
         action, target, argv, message = from_url(args)
-        return answer("ok", "started", **({"argv": argv, "question": message} if dry else {}))
+        if not dry:
+            return answer("ok", "started")
+        # A dry run starts nothing, so it says which program of the launch this computer lacks.
+        lacking = ["%s: %s" % (role, program) for role, program in absent_programs(load_config(), action != "ide")]
+        return answer("ok", "started", argv=argv, question=message, **({"absent": lacking} if lacking else {}))
     except Refused as why:
         # The input is not trusted. The log keeps the two names only when they passed the name rule,
         # and the length of every other input, never its text.

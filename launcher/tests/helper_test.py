@@ -716,7 +716,7 @@ class ConfigTest(Case):
         text = self.refused_config(dict(CONFIG, agents={"copilot": ["copilot"]}))
         self.assertIn("agent.sample-project: the agent claude is not a key of agents", text)
 
-    def test_the_old_keys_get_one_fixed_text(self):
+    def test_the_keys_claude_and_claude_command_get_one_fixed_text_that_names_agent(self):
         for patch in ({"claude": {"x": {"cwd": "/srv"}}}, {"claude_command": ["claude"]}):
             with self.subTest(patch=patch):
                 text = self.refused_config(dict(CONFIG, **patch))
@@ -808,7 +808,7 @@ class ConfigTest(Case):
         work = Path(tempfile.mkdtemp(dir=self.tmp.name))
         bin_ = work / "bin"
         bin_.mkdir()
-        for name in ("tmux", "tool"):
+        for name in ("tmux", "tool", "term"):
             (bin_ / name).write_text("#!/bin/sh\n")
             (bin_ / name).chmod(0o755)
         gone = str(work / "gone")
@@ -1084,6 +1084,14 @@ class ConfigTest(Case):
         ):
             with self.subTest(patch=patch):
                 self.refused_config(dict(CONFIG, **patch))
+
+    def test_wt_path_must_be_an_absolute_path(self):
+        for path in ("wt.exe", "bin/wt.exe", "./wt.exe", "../wt.exe", "~/wt.exe", "C:wt.exe"):
+            with self.subTest(wt_path=path):
+                text = self.refused_config(dict(CONFIG, terminal="windows-terminal", wt_path=path))
+                self.assertIn("wt_path must be an absolute path", text)
+        self.write(dict(CONFIG, terminal="windows-terminal", wt_path="/mnt/c/Tools/wt.exe"))
+        self.assertEqual(self.call("board-launcher://tmux/demo")[0], 0)
 
     def test_ide_needs_ide_command(self):
         data = dict(CONFIG)
@@ -1974,7 +1982,7 @@ class ConfirmTest(Case):
             'printf "%%s" "$WSLENV" > "%s.names"' % seen,
             "exit %d" % helper.ASK_OK)))
         text = 'a "quoted" text; $(exit 73) `exit 73`'
-        for ask, script in ((True, helper.ASK_POWERSHELL), (False, helper.NOTE_POWERSHELL)):
+        for ask, script in ((True, helper.ASK_POWERSHELL % helper.ask_seconds(text)), (False, helper.NOTE_POWERSHELL)):
             with self.subTest(ask=ask):
                 with mock.patch.object(helper, "is_wsl", lambda: True), \
                         mock.patch.object(helper, "powershell_path", lambda: fake):
@@ -1983,6 +1991,24 @@ class ConfirmTest(Case):
                 self.assertNotIn("quoted", seen.read_text(), "the text is in no word of the command line")
                 self.assertEqual(Path(str(seen) + ".note").read_text(), text)
                 self.assertIn("BOARD_LAUNCHER_NOTE", Path(str(seen) + ".names").read_text().split(":"))
+
+    def test_both_platforms_take_the_wait_from_the_one_rule(self):
+        helper = module()
+        short, long_ = "x" * 100, "x" * 1000
+        self.assertNotEqual(helper.ask_seconds(short), helper.ask_seconds(long_))
+        seen = Path(self.tmp.name) / "seen"
+        for system, program in (("windows", "powershell.exe"), ("macos", "osascript")):
+            fake = Path(self.tmp.name) / program
+            fake.write_text('#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\nexit %d\n' % (seen, helper.ASK_OK if system == "windows" else 0))
+            fake.chmod(0o755)
+            for text in (short, long_):
+                wait = helper.ask_seconds(text)
+                with self.subTest(system=system, length=len(text)), mock.patch.object(helper, "is_wsl", lambda: system == "windows"), \
+                        mock.patch.object(helper, "powershell_path", lambda: str(fake)), mock.patch.object(helper, "OSASCRIPT", str(fake)), \
+                        mock.patch.object(helper, "sys", types.SimpleNamespace(platform="darwin" if system == "macos" else "linux")):
+                    helper.dialog(text, True)
+                    words = seen.read_text()
+                    self.assertIn("Popup($env:BOARD_LAUNCHER_NOTE, %d, " % wait if system == "windows" else "giving up after %d\n" % wait, words)
 
     def test_a_window_program_that_does_not_start_is_never_a_yes(self):
         helper = module()
@@ -2344,8 +2370,137 @@ class QuestionTextTest(Case):
         self.assertEqual(seen.read_text(), "3\n", "-e, the fixed script, and one word of text")
         self.assertEqual(Path(str(seen) + ".text").read_text(), text)
         self.assertNotIn("%", helper.ASK_SCRIPT.replace("%d", ""))
+        self.assertEqual(helper.ASK_SCRIPT.count("%d"), 1, "the one number is the wait")
         self.assertEqual(helper.ASK_SCRIPT.count("item 1 of argv"), 1)
         self.assertNotIn("$", helper.ASK_POWERSHELL.replace("$env:BOARD_LAUNCHER_NOTE", "").replace("$r", ""))
+
+
+class AbsentProgramTest(Case):
+    """A dry run and --check say which program of the launch this computer lacks. The tests need no real program."""
+
+    NONE = "no-such-terminal-program-for-the-test"
+
+    def setUp(self):
+        super().setUp()
+        self.helper = module()
+        for patch in (
+                mock.patch.dict(os.environ, {"BOARD_LAUNCHER_CONFIG": str(self.config), "XDG_STATE_HOME": self.tmp.name + "/s",
+                                             "BOARD_LAUNCHER_DRY_RUN": "1", "PATH": "/nonexistent"}),
+                mock.patch.object(self.helper, "has_window", lambda: True),
+                mock.patch.object(self.helper, "is_wsl", lambda: False),
+                mock.patch.object(self.helper, "installed", lambda: {}),
+                mock.patch.object(self.helper, "OSASCRIPT", sys.executable)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def dry(self, url, **patch):
+        self.write(dict(CONFIG, **patch))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = self.helper.main([url])
+        return code, json.loads(out.getvalue())
+
+    def check(self, **patch):
+        self.write(dict(CONFIG, **patch))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = self.helper.main(["--check"])
+        return code, [line for line in out.getvalue().splitlines() if line.startswith("absent program: the ")]
+
+    def test_a_dry_run_reports_an_absent_custom_terminal_program(self):
+        code, reply = self.dry("board-launcher://tmux/demo", terminal={"argv": [self.NONE, "-e"]})
+        self.assertEqual((code, reply["state"], reply["absent"]), (0, "ok", ["terminal: " + self.NONE]))
+
+    def test_a_dry_run_reports_no_absent_field_when_the_programs_are_there(self):
+        code, reply = self.dry("board-launcher://tmux/demo", terminal={"argv": [sys.executable]})
+        self.assertEqual((code, reply["state"], "absent" in reply), (0, "ok", False))
+
+    def test_a_dry_run_of_an_ide_entry_does_not_need_the_terminal(self):
+        code, reply = self.dry("board-launcher://ide/sample-project", terminal={"argv": [self.NONE]})
+        self.assertEqual((code, reply["state"], "absent" in reply), (0, "ok", False))
+
+    def test_a_dry_run_reports_an_absent_powershell_on_windows_with_wsl(self):
+        with mock.patch.object(self.helper, "is_wsl", lambda: True), mock.patch.object(self.helper, "powershell_path", lambda: None):
+            code, reply = self.dry("board-launcher://tmux/demo", terminal={"argv": [sys.executable]})
+        self.assertEqual((code, reply["absent"]), (0, ["confirm window: powershell.exe"]))
+
+    def test_a_dry_run_reports_an_absent_osascript_and_iterm_launcher_on_macos(self):
+        with mock.patch.object(self.helper, "sys", types.SimpleNamespace(platform="darwin", executable=sys.executable, stderr=sys.stderr, stdin=sys.stdin)), \
+                mock.patch.object(self.helper, "acl_reader", lambda: (lambda fd, path, folder: False)), \
+                mock.patch.object(self.helper, "OSASCRIPT", self.tmp.name + "/absent/osascript"), \
+                mock.patch.object(self.helper.shutil, "which", lambda name: None):
+            code, reply = self.dry("board-launcher://tmux/demo", terminal="iterm")
+        self.assertEqual((code, reply["absent"]), (0, ["confirm window: %s/absent/osascript" % self.tmp.name, "terminal: osascript"]))
+
+    def test_the_windows_terminal_program_is_a_terminal_program_too(self):
+        cfg = {"terminal": "windows-terminal", "wt_path": None}
+        with mock.patch.object(self.helper, "wt_program", lambda cfg: None):
+            self.assertEqual(self.helper.absent_programs(cfg), [("terminal", "wt.exe")])
+            self.assertEqual(self.helper.absent_programs(cfg, False), [])
+        with mock.patch.object(self.helper, "wt_program", lambda cfg: "/mnt/c/Tools/wt.exe"):
+            self.assertEqual(self.helper.absent_programs(cfg), [])
+
+    def make_programs(self):
+        base = Path(self.tmp.name) / "progs"
+        base.mkdir(exist_ok=True)
+        good = base / "wt.exe"
+        good.write_text("#!/bin/sh\n")
+        good.chmod(0o755)
+        plain = base / "plain" / "wt.exe"
+        plain.parent.mkdir(exist_ok=True)
+        plain.write_text("x")
+        plain.chmod(0o644)
+        folder = base / "dir" / "wt.exe"
+        folder.mkdir(parents=True, exist_ok=True)
+        broken = base / "broken" / "wt.exe"
+        broken.parent.mkdir(exist_ok=True)
+        broken.symlink_to(base / "nowhere")
+        return str(good), str(plain), str(folder), str(broken), str(base / "absent" / "wt.exe")
+
+    def test_a_configured_wt_path_is_absent_unless_it_is_an_executable_file(self):
+        good, plain, folder, broken, absent = self.make_programs()
+        with mock.patch.object(self.helper, "is_wsl", lambda: False):
+            for path, expected in ((good, []), (plain, [("terminal", "wt.exe")]), (folder, [("terminal", "wt.exe")]),
+                                   (broken, [("terminal", "wt.exe")]), (absent, [("terminal", "wt.exe")])):
+                cfg = {"terminal": "windows-terminal", "wt_path": path}
+                self.assertEqual(self.helper.absent_programs(cfg), expected, path)
+
+    def test_an_absolute_custom_terminal_path_is_absent_unless_it_is_an_executable_file(self):
+        good, plain, folder, broken, absent = self.make_programs()
+        with mock.patch.object(self.helper, "is_wsl", lambda: False):
+            for path, expected in ((good, []), (plain, [("terminal", plain)]), (folder, [("terminal", folder)]),
+                                   (broken, [("terminal", broken)]), (absent, [("terminal", absent)])):
+                cfg = {"terminal": {"argv": [path]}, "wt_path": None}
+                self.assertEqual(self.helper.absent_programs(cfg), expected, path)
+
+    def test_the_osascript_path_must_be_an_executable_file_too(self):
+        good, plain, folder, broken, absent = self.make_programs()
+        with mock.patch.object(self.helper, "is_wsl", lambda: False), \
+                mock.patch.object(self.helper, "sys", types.SimpleNamespace(platform="darwin", executable=sys.executable)):
+            for path, expected in ((good, []), (plain, [("confirm window", plain)]), (folder, [("confirm window", folder)]),
+                                   (absent, [("confirm window", absent)])):
+                with mock.patch.object(self.helper, "OSASCRIPT", path):
+                    self.assertEqual(self.helper.absent_programs({"terminal": None, "wt_path": None}), expected, path)
+
+    def test_a_dry_run_of_windows_terminal_without_wt_path_ends_in_an_error_and_has_no_absent_field(self):
+        with mock.patch.object(self.helper, "windows_program", lambda name, key: None):
+            code, reply = self.dry("board-launcher://tmux/demo", terminal="windows-terminal")
+        self.assertEqual((code, "absent" in reply), (1, False), reply)
+        self.assertEqual(reply["state"], "error", reply)
+        self.assertIn("Windows Terminal (wt.exe) was not found", reply["text"])
+
+    def test_check_names_the_absent_window_and_terminal_programs_and_exits_with_0(self):
+        with mock.patch.object(self.helper, "is_wsl", lambda: True), mock.patch.object(self.helper, "powershell_path", lambda: None):
+            code, lines = self.check(terminal={"argv": [self.NONE]})
+        self.assertEqual((code, lines), (0, [
+            "absent program: the confirm window needs powershell.exe, which was not found",
+            "absent program: the terminal needs %s, which was not found" % self.NONE]))
+        code, lines = self.check(terminal={"argv": [sys.executable]})
+        self.assertEqual((code, lines), (0, []))
+
+    def test_check_does_not_ask_for_a_terminal_when_only_ide_entries_exist(self):
+        code, lines = self.check(terminal={"argv": [self.NONE]}, term={}, tmux={}, ssh={}, agent={})
+        self.assertEqual((code, lines), (0, []))
 
 
 class QuestionLimitTest(Case):
@@ -2401,10 +2556,25 @@ class QuestionLimitTest(Case):
                 self.assertEqual(self.last_line(), line)
                 self.old("ask.agent.sample-project")
 
-    def test_the_end_of_the_wait_is_30_seconds_in_the_window_and_in_the_log(self):
-        self.assertEqual(self.helper.ASK_SECONDS, 30)
-        self.assertIn("giving up after %d" % self.helper.ASK_SECONDS, self.helper.ASK_SCRIPT)
-        self.assertIn("Popup($env:BOARD_LAUNCHER_NOTE, %d," % self.helper.ASK_SECONDS, self.helper.ASK_POWERSHELL)
+    def test_the_wait_is_30_seconds_for_a_text_of_up_to_400_characters_then_10_more_for_each_100_started_and_at_most_120(self):
+        ask = self.helper.ask_seconds
+        for length, want in ((0, 30), (1, 30), (400, 30), (401, 40), (500, 40), (501, 50), (1000, 90), (1100, 100), (1500, 120), (5000, 120), (10 ** 6, 120)):
+            self.assertEqual(ask("x" * length), want, length)
+        self.assertEqual((self.helper.ASK_SECONDS, self.helper.ASK_SHORT, self.helper.ASK_BLOCK, self.helper.ASK_STEP, self.helper.ASK_MAX), (30, 400, 100, 10, 120))
+
+    def test_the_log_of_the_end_of_the_wait_names_the_seconds_of_the_long_text(self):
+        helper = self.helper
+        self.write(dict(CONFIG, term={"long": {"argv": ["tool"] + ["a" * 40] * 15, "cwd": "/srv/sample"}}))
+        self.assertEqual(self.open("term/long", answer="timeout"), "not confirmed")
+        wait = helper.ask_seconds(self.asked[-1])
+        self.assertGreater(wait, helper.ASK_SECONDS)
+        self.assertEqual(self.last_line(), "refused (not confirmed: no answer in %d s) term/long" % wait)
+
+    def test_the_end_of_the_wait_of_a_short_text_is_30_seconds_in_the_window_and_in_the_log(self):
+        helper = self.helper
+        self.assertEqual(helper.ASK_SECONDS, 30)
+        self.assertIn("giving up after %d" % helper.ASK_SECONDS, helper.ASK_SCRIPT % helper.ask_seconds("short"))
+        self.assertIn("Popup($env:BOARD_LAUNCHER_NOTE, %d," % helper.ASK_SECONDS, helper.ASK_POWERSHELL % helper.ask_seconds("short"))
 
     def test_the_question_says_that_the_sender_of_the_link_is_not_known(self):
         self.open("agent/sample-project")
@@ -2803,7 +2973,7 @@ class AclTest(Case):
                     self.assertIn("cannot be read", why)
         self.assertEqual(self.read(helper, lambda fd, path, folder: False)[1], "")
 
-    def test_a_missing_file_is_still_a_missing_file(self):
+    def test_a_missing_file_is_reported_as_missing_whatever_the_acl_reader_says(self):
         helper = module()
         self.config.unlink()
         self.assertEqual(self.read(helper, lambda fd, path, folder: True), (None, helper.MISSING))
