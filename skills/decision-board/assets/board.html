@@ -164,6 +164,7 @@ main.in { padding-bottom: 48px; }
 .tag.move.agent, .tag.move.other, .tag.move.info { background: none; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
 .tag.move { max-width: 100%; overflow-wrap: anywhere; }
 #send { max-width: 100%; overflow-wrap: anywhere; }
+#send .agentname { display: inline-block; max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .card > .tags { min-width: 0; }
 .cid { font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 100%; user-select: text; -webkit-user-select: text; }
 .tag.chip { text-transform: none; letter-spacing: 0; font-weight: 500; border-radius: 999px; padding: 1px 9px; }
@@ -2053,7 +2054,11 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     $("c-info").textContent = info;
     $("infobox").hidden = info === 0;
     $("c-unsent").textContent = n;
-    b.textContent = sending ? "Sending (" + n + ")" : "Send to " + cfg.agent + " (" + n + ")";
+    // The agent name sits in a bdi: a long name is cut with an ellipsis, and a right-to-left name cannot reorder the count.
+    b.textContent = "";
+    if (sending) b.append("Sending (" + n + ")");
+    else b.append("Send to ", h("bdi", { class: "agentname", text: cfg.agent }), " (" + n + ")");
+    b.title = sending ? "" : "Send to " + cfg.agent + " (" + n + ")";
     b.disabled = sending || n === 0 || !ready();
     var lb = Array.from(batches.values()).sort(function (a, b2) { return cmpStamp(b2.created, a.created); })[0];
     var sentAt = lb ? fmt(lb.created) : "", doneAt = lb ? fmt(lb.handled_at) : "";
