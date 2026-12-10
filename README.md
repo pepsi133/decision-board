@@ -170,7 +170,8 @@ for t in tests/*-test.js tests/*-test.mjs; do node "$t" > /dev/null || echo FAIL
 ```
 
 The tests need Node 24 and bash, no packages. Node 24 is the version that CI uses. CI runs the same steps on Linux and on macOS.
-Each exits with 1 when a check fails. The helper in `launcher/` has Python tests
+Each exits with 1 when a check fails, except that `tests/wait-bash32-test.mjs` needs a bash 3.x (the `/bin/bash` of macOS, or the path in
+`BOARD_TEST_BASH3`): where it finds none it prints "skipped" and exits 0, and with `BOARD_TEST_BASH3_REQUIRED` set it exits 1 instead. The helper in `launcher/` has Python tests
 of its own, and they start no program:
 
 ```
@@ -196,6 +197,8 @@ tests that start the helper as a program load it with a window, so they give the
 - `tests/loss-test.mjs` covers the cases where a write could drop a card, a close or an answer
   without a message: two state files in one folder, a refused purge or ack.
 - `tests/refresh-test.mjs` tests the `board-refresh` skill and its output against `sync`.
+- `tests/launch-test.mjs` covers what `sync` refuses in the `launch` field of a card.
+- `tests/wait-bash32-test.mjs` runs `wait.sh` under bash 3.x, the bash that macOS ships.
 
 No test renders the page in a browser, and no test covers the real database or a real phone.
 

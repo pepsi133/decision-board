@@ -17,7 +17,8 @@ in this folder. You install the helper yourself. An agent never runs the install
 ## Platform support
 
 - Windows with WSL and Windows Terminal: supported. The install and uninstall scripts are not yet tested by an independent run.
-- macOS with iTerm: built for macOS, not yet tested by an independent run.
+- macOS: the confirm window is an `osascript` dialog, and the entries `term`, `tmux`, `ssh` and `agent` open a tab in iTerm.
+  An `ide` entry starts the program that `ide_command` names. The launcher is attached to no IDE of its own.
 - Plain Linux: no confirm window is possible, so no entry opens.
 
 Each artifact has its own frame address, so the "Always allow" choice of the browser for one board
@@ -68,10 +69,12 @@ the Windows profile. The helper reads the file only when each of these rules hol
   new entry below it inherits. When the helper cannot read the ACL, it refuses too. The message
   names the path. `setfacl -b <path>` on Linux and `chmod -N <path>` on macOS remove the ACL.
   The helper reads the ACL like this:
-  - Linux and WSL: the extended attribute `system.posix_acl_access` of the file, and
-    `system.posix_acl_access` and `system.posix_acl_default` of the folder. An absent attribute is no
-    ACL. A filesystem with no extended attributes holds no POSIX ACL, so it is no ACL there. Any
-    other error refuses. The kernel stores an ACL that only repeats the mode bits as mode bits
+  - Linux and WSL: first the extended attribute `system.nfs4_acl`, the NFSv4 ACL of a file on an NFS mount. When
+    the read of it gives a value, the file is refused. Any error of that read, also an error other than "absent",
+    counts as no NFSv4 ACL, and the POSIX read that follows decides. That read takes the extended attribute
+    `system.posix_acl_access` of the file, and `system.posix_acl_access` and `system.posix_acl_default` of the folder.
+    An absent attribute is no ACL. A filesystem with no extended attributes holds no POSIX ACL, so it is no ACL there. Any
+    other error of the POSIX read refuses. The kernel stores an ACL that only repeats the mode bits as mode bits
     and keeps no attribute for it, so an attribute that exists is always an extra entry.
   - macOS: `/bin/ls -le` for the file and `/bin/ls -led` for the folder. A `+` after the mode string,
     or a numbered entry line such as ` 0: user:name allow read`, is an ACL. A file with extended
@@ -144,7 +147,7 @@ projects. A folder is an absolute path, or it starts with `~`.
 | `agents` | An object. Each key is an agent name, and each value is the list of words that start that agent: the program and its fixed options, for example `"copilot": ["copilot"]` or `"claude-opus": ["claude", "--model", "opus"]`. Default `{"claude": ["claude"]}`. A key of `agents` replaces the default, so list `claude` again if you use it. The helper does not read the aliases of your shell, so write the words of an alias here. |
 | `terminal` | `"windows-terminal"` (default in WSL), `"iterm"` (default on macOS), or `{"argv": [...]}` for a different terminal: the helper adds its own command after these words. |
 | `wsl_distro` | The WSL distribution for the tab. Default: the one that the helper runs in. |
-| `wt_path` | The full path of `wt.exe`, if it is not on `PATH`. |
+| `wt_path` | The absolute path of `wt.exe`, if it is not on `PATH`. It starts with `/`, for example `/mnt/c/Tools/wt.exe`. A relative path is refused, because it would name a different file for each folder that the helper starts in. |
 
 Every entry asks first: `term` with or without `argv`, `tmux`, `ssh`, `agent` and `ide`. No key
 switches the question off, and the helper refuses an entry that has the key `confirm`, with
@@ -191,7 +194,7 @@ Open it?
   outside ASCII show as a `\uXXXX` escape, so a look-alike letter, for example a Cyrillic `a`, cannot pass for a
   Latin one. The window text has printable ASCII and its own line breaks only. A path with a letter such as `ł` shows with the escape.
 - **Length.** The lines between "The sender of the link is not known." and "Open it?" (the terminal words, the command, the
-  distribution and the folder, with their sentences, after escaping) have at most 1000 characters. That leaves about 900
+  Windows Terminal program line, the distribution and the folder, with their sentences, after escaping) have at most 1000 characters. That leaves about 900
   characters for one plain ASCII word with a preset terminal, and less with a custom terminal; a non-ASCII character takes 6.
   A longer entry does not open, and the window never cuts it: the link shows a message that says so, and `--check`
   prints a line that starts with `too long:` (its exit status stays 0). Shorten the entry, for example with a script that has a short path.
@@ -202,6 +205,13 @@ Open it?
   `osascript` call (`osascript -e <script> <text>`), and on Windows it goes through the environment to PowerShell. No
   quoting rule of AppleScript or PowerShell applies to it.
 - **Dry run.** `BOARD_LAUNCHER_DRY_RUN=1` puts the text of the window in the field `question` of its reply and shows no window.
+  The reply also has the field `absent` when this computer lacks the program of the confirm window (`powershell.exe` on
+  Windows with WSL, `osascript` on macOS) or the terminal program of the entry (not for an `ide` entry). Each item reads
+  `confirm window: <program>` or `terminal: <program>`. The state stays `ok`, because a dry run starts nothing.
+  One case ends before the field: with `"terminal": "windows-terminal"`, no `wt_path` and no `wt.exe` that the helper finds, the dry run
+  builds the command, fails there, and replies with state `error` and the text "Windows Terminal (wt.exe) was not found", without
+  an `absent` field. `terminal: wt.exe` shows up in `--check` only. A `wt_path` or a custom terminal path counts as present only when it is an
+  existing executable file.
 - **What the shown words cannot say.** The window shows the words exactly, but files of yours can change what they do:
   the profile of your login shell (a function with the name of the program, a changed `PATH`, a `cd`),
   `~/.ssh/config` (`ProxyCommand`, `RemoteCommand`, `LocalCommand`), and `tmux new-session -A`, which joins a
@@ -249,6 +259,14 @@ absent program: tmux/demo needs tmux, which is not on PATH
 Edit these entries in ~/.config/board-launcher/config.json
 ```
 
+It also names a program of the launch that is not an entry: the program of the confirm window and the terminal program
+(the terminal program only when the configuration has an entry other than `ide`):
+
+```text
+absent program: the confirm window needs powershell.exe, which was not found
+absent program: the terminal needs wt.exe, which was not found
+```
+
 On a system that is not Windows with WSL and not macOS, it also prints one line, because every entry
 asks first and no confirm window can show there:
 
@@ -259,7 +277,7 @@ no confirm window: this system can show none, and every entry asks first, so no 
 The error of a link on such a system says the same.
 
 The check looks for the program on the `PATH` of the call, and it starts nothing. A program that
-only your login shell finds can show as absent.
+only your login shell finds can show as absent. For iTerm the check looks only for `osascript`, not for the iTerm application.
 
 `board_launcher.py --report` prints one line about the installation and the last launch. Its fields
 `folders=` and `programs=` hold the same entries, for example `folders=missing(tmux/demo)` and
@@ -459,8 +477,13 @@ each name runs.
 
 The helper asks you in a window before it opens an entry: each `term`, `tmux`, `ssh`, `agent` and
 `ide` entry. The window shows `action/name`. The helper
-opens nothing unless you click OK within 30 seconds. If the window cannot show, the helper opens
+opens nothing unless you click OK in time. If the window cannot show, the helper opens
 nothing and writes the error to the log.
+
+The answer time depends on the length of the text in the window: it is 30 seconds for a text of up to 400 characters, and 10
+seconds more for each further 100 characters that the text has started, at most 120 seconds. A short entry keeps
+30 seconds. A text at the limit of the window (see "Length" above) waits about 100 seconds. One function computes the
+time, and the Windows window and the macOS window use it. The end of the wait counts as Cancel.
 
 A `tmux` entry attaches to a session that already runs, and a plain `term` entry opens a login
 shell, so both ask, like every other entry. The helper does not accept the key `confirm` in any entry.
@@ -471,8 +494,8 @@ The window names the entry and says that the sender of the link is not known. A 
 no identity of the caller, so the helper cannot name one, and the log holds only what the helper
 knows: the entry and the answer.
 The log tells the answers apart. A Cancel, a closed window or an error of the window program gives
-`refused (not confirmed: cancelled) <action>/<name>`. The end of the wait (30 seconds) gives
-`refused (not confirmed: no answer in 30 s) <action>/<name>`. A system that can show no window
+`refused (not confirmed: cancelled) <action>/<name>`. The end of the wait gives
+`refused (not confirmed: no answer in <n> s) <action>/<name>`, with the seconds of that window. A system that can show no window
 gives `error could not ask for confirmation`. The reply to the caller says `not confirmed` in both
 refused cases.
 On Windows, the helper shows this window and each message window without a console window and
@@ -563,6 +586,8 @@ entry.
 
 ### Known limits
 
+- `--check` and a dry run look up a terminal program on the `PATH` of the shell they run in. The link handler can have a different
+  `PATH`, so write an absolute path as the first word of `terminal.argv`.
 - A URL scheme carries no identity of the caller. The helper cannot find out which page or program
   asked. So each program that shows links can ask the helper for a listed name.
 - After you tick "Always allow" for a board, each page on the address of that board can open a
@@ -612,7 +637,7 @@ entry.
   `~/Applications/Board Launcher.app`. Any other path is a different handler, and
   `lsregister -u <path>` removes its registration. The command needs no administrator rights.
 - Each user account on a computer needs its own install and its own configuration.
-- The ACL check reads POSIX ACLs and the NFSv4 attribute on Linux and the ACL of `ls -le` on macOS.
+- The ACL check reads the NFSv4 attribute `system.nfs4_acl` and the POSIX ACL attributes on Linux, and the ACL of `ls -le` on macOS.
   It does not read an ACL that a Windows mount keeps. It checks the file and
   its own folder only, and it reads the ACL by the path on macOS, so it relies on the folder rules
   for the time between the read and the use.
