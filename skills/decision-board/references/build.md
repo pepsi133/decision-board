@@ -13,7 +13,8 @@ Read this only to build a board or to change or republish the page. `S`, `P1` to
    what the operator asked for.
 2. Run `node S page`. It writes `.board/board.html` titled `<title> [DB]` and refuses a missing or generic title.
 3. Publish it with `P1`, passing the title the script printed. Record the URL.
-4. Run `node S check --url URL` and pass the array. It makes the state, merges the config layers and prints the layer of
+4. Run `node S check --url URL --slug SLUG` and pass the array. `SLUG` is the UUID of the artifact, which the publish result shows (the link holds only a
+   short id); it is stored in the state and only the dump hook reads it. It makes the state, merges the config layers and prints the layer of
    each key, checks the config and the cards, and writes `meta/config`. Run it again after every config change.
 5. Write the URL into `.board/README.md` and give it to the operator (a signed-in claude.ai session).
 6. If `check` printed a `rules:` line, do what it says.

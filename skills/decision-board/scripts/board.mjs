@@ -26,7 +26,7 @@ const SELF = shq(fileURLToPath(import.meta.url));
 const USAGE = `Usage: node ${SELF} <command> ... [--state <file>]
   page                                      write .board/board.html from the asset, titled "<config title> [DB]"; refuses a missing or generic title
   confirm                                   the array printed last was passed to the database: clear every write that waits for it
-  check [--url <link>] [--dump <dir> --dumped] [--confirmed]   merge the config layers, check them and the state; print the meta/config write when it changed; --url stores the artifact link for watch; --dump: a dump of the guides collection, scanned for links that the page drops
+  check [--url <link>] [--slug <uuid>] [--dump <dir> --dumped] [--confirmed]   merge the config layers, check them and the state; print the meta/config write when it changed; --url stores the artifact link for watch; --dump: a dump of the guides collection, scanned for links that the page drops
   sync <file> [--source <s>] [<file> [--source <s>]]... [--allow-close]   add and change cards; a --source closes that source's cards its file no longer holds; a source marked failed closes none without --allow-close
   sync --events [--ack <stamp>]             print the events of each source that are not acknowledged, sync by sync: baseline, new, changed, resolved, returned, and in the last line a stamp; writes nothing. --ack <stamp> removes the events that the printing with that stamp held; later ones stay
   failed [<source>... [--reason <text>] | --clear <source>...]   mark sources whose fetch failed, so the board names them; a sync with that --source or --clear removes the mark; no argument lists the marks
@@ -100,7 +100,7 @@ function fail(lines) { throw new Stop([].concat(lines).join("\n")); }
 const SWITCHES = ["archive", "delete", "allow-close", "all", "dumped", "idle", "restart", "confirmed", "events"];
 // The flags each command takes. A new command adds its line here.
 export const FLAGS = {
-  check: ["state", "url", "confirmed", "dump", "dumped"],
+  check: ["state", "url", "slug", "confirmed", "dump", "dumped"],
   sync: ["state", "source", "allow-close", "confirmed", "events", "ack"],
   close: ["state", "result", "confirmed"],
   failed: ["state", "reason", "clear", "confirmed"],
@@ -190,8 +190,13 @@ function replyText(a) {
 // documents as {id, data, version} (id is "" for db_get, whose result does not carry it), and whether the summary has a
 // nextCursor.
 const TAG_LINE = /^<(untrusted-document-[A-Za-z0-9_-]{1,64})>$/;
+// The summary of a result that holds no document, so it needs no tag block: a db_get of a missing document (exists false), or a
+// list or query with nothing in it (count 0, or an empty docs array: the real empty list is {"docs":[],"nextCursor":""}).
+// hooks/save-dump.mjs states the same cases; tests/hook-test.mjs feeds each shape to both.
+export const noDocuments = (sum) => (sum.docs === undefined || (Array.isArray(sum.docs) && sum.docs.length === 0)) &&
+  (sum.exists === false || sum.count === 0 || Array.isArray(sum.docs));
 function toolReply(text, shown) {
-  const bad = (why) => fail(`${shown}: ${why}. Save the whole result of the database call, unchanged`);
+  const bad = (why) => fail(`${shown}: ${why}. Save the whole result of the database call, unchanged; when the dump hook saved it, delete the dump folder and read again`);
   const lines = text.split(/\r?\n/), at = lines.findIndex((l) => TAG_LINE.test(l));
   const head = lines.slice(0, at < 0 ? lines.length : at);
   const parse = (s) => { try { const v = JSON.parse(s); return isPlain(v) ? v : null; } catch (e) { return null; } };
@@ -210,12 +215,13 @@ function toolReply(text, shown) {
   if (get) {
     if (sum.exists !== false && sum.exists !== true) bad("exists is neither true nor false");
     if (sum.exists !== (rows.length === 1)) bad("the summary and the document lines do not agree");
+    if (sum.exists === false && !noDocuments(sum)) bad("the summary says that the document does not exist, and also lists documents");
     if (more) bad("the document comes in parts (nextCursor); this script reads a document only whole");
     // A db_list entry is {id, data, version}: a summary with "exists" over such lines is no db_get result.
     if (rows.some((o) => typeof o.id === "string" && isPlain(o.data) && Object.hasOwn(o, "version"))) bad("the summary is a db_get result, but the lines are db_list entries");
     return { list: false, more, docs: rows.map((data) => ({ id: "", data, version: sum.version })) };
   }
-  if (!rows.length && !(sum.count === 0 || (Array.isArray(sum.docs) && !sum.docs.length))) bad("no documents between tags, and the summary does not say that there are none");
+  if (!rows.length && !noDocuments(sum)) bad("no documents between tags, and the summary does not say that there are none");
   return { list: true, more, docs: rows.map((o) => {
     if (typeof o.id !== "string" || !o.id) bad("a document line has no id");
     if (o.tooLarge === true) bad(`document ${q(o.id)} is too large for a list; this script reads a document only whole`);
@@ -245,9 +251,26 @@ function tooDeepCheck(v, shown, limit = 100) {
     for (const k of Object.keys(x)) todo.push([x[k], d + 1]);
   }
 }
+// The marker of the dump hook (hooks/save-dump.mjs): a read of this board that the hook should have saved and did not.
+export const HOOK_MARK = "hook-skipped.txt";
+// The same data, whatever the order of the keys.
+const sameData = (x, y) => {
+  const canon = (v) => (Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.keys(v).sort().map((k) => [k, canon(v[k])]) : v);
+  return JSON.stringify(canon(x)) === JSON.stringify(canon(y));
+};
 export function readDump(dir, only, reply = "") {
   if (!dir) fail("--dump <dir> is required");
   if (fs.existsSync(dir) && !fs.statSync(dir).isDirectory()) fail(`--dump ${shownPath(dir)}: not a folder. Give the dump folder`);
+  // A read that the hook did not save leaves this dump incomplete: refuse it, whatever the command reads.
+  const mk = path.join(dir, HOOK_MARK);
+  let ml = null;
+  try { ml = fs.lstatSync(mk); } catch (e) { if (e.code !== "ENOENT") throw e; }
+  if (ml) {
+    let first = "";
+    try { if (ml.isFile()) first = fs.readFileSync(mk, "utf8").slice(0, 4096).split("\n")[0]; } catch (e) { first = ""; }
+    first = first.replace(/[^\x20-\x7e]/g, "?").slice(0, 300).replace(/\.$/, "") || "no line";
+    fail(`the dump hook left a marker: ${first}. Delete the dump folder, then read again what the line names; or save it by hand and delete the marker alone: rm ${shq(path.resolve(mk))}`);
+  }
   const cols = new Map(), listed = new Map();
   let skipped = 0;
   // The quoted path of a reply line, absolute or relative to the cwd, names the file.
@@ -258,7 +281,9 @@ export function readDump(dir, only, reply = "") {
   for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
     const sub = path.join(dir, name);
     if (name === "out" || (only && name !== only) || !fs.statSync(sub).isDirectory()) continue;
-    const docs = new Map(), pages = [];
+    // seen: the ids on list pages and the ids of db_get files, apart: one document twice on list pages is an error even when a
+    // db_get file of it was read first.
+    const docs = new Map(), pages = [], seen = { list: new Set(), get: new Set() }, absent = new Set();
     for (const f of fs.readdirSync(sub).filter((x) => x.endsWith(".json") || x.endsWith(".txt"))) {
       // A .txt file is the saved result of a database call (toolReply); a db_get result is named by the document id.
       if (f.endsWith(".txt")) {
@@ -267,6 +292,7 @@ export function readDump(dir, only, reply = "") {
         try { text = fs.readFileSync(path.join(sub, f), "utf8"); } catch (e) { fail("cannot read " + shown + ": " + e.message); }
         const got = toolReply(text, shown);
         if (got.list) pages.push(got.more);
+        else if (!got.docs.length) absent.add(unname(f.slice(0, -4)));
         for (const d of got.docs) {
           const id = d.id || unname(f.slice(0, -4));
           // A db_get result is named by the document id. A fixed id (cards/main, meta/config, meta/status) or an id that
@@ -280,7 +306,17 @@ export function readDump(dir, only, reply = "") {
           }
           tooDeepCheck(d.data, shown);
           if (name === "batches" && !plainId(id)) { skipped++; continue; }
-          if (docs.has(id)) fail(`${name}/${qid(id)}: twice in the dump (${shown})`);
+          // A db_get result and a list page may hold one document: the higher version stands. The same version with other
+          // data is refused, and so is a document twice on list pages or a version that is not a number.
+          const kind = d.id ? "list" : "get";
+          if (seen[kind].has(id) || (docs.has(id) && !seen.list.has(id) && !seen.get.has(id))) fail(`${name}/${qid(id)}: twice in the dump (${shown})`);
+          seen[kind].add(id);
+          if (docs.has(id)) {
+            const was = docs.get(id), v = Number(d.version), w = Number(was.version);
+            if (!Number.isFinite(v) || !Number.isFinite(w)) fail(`${name}/${qid(id)}: twice in the dump, and a copy has no version (${shown})`);
+            if (v === w && !sameData(d.data, was.data)) fail(`${name}/${qid(id)}: a db_get file and a list page hold version ${v} with different data (${shown}). Delete the dump folder and read again`);
+            if (!(v > w)) continue;
+          }
           docs.set(id, { data: ownCopy(d.data), version: d.version });
         }
         continue;
@@ -299,6 +335,8 @@ export function readDump(dir, only, reply = "") {
       if (docs.has(id)) fail(`${name}/${qid(id)}: twice in the dump (${shownPath(path.join(sub, f))})`);
       docs.set(id, { data, version });
     }
+    // A db_get that says the document does not exist, and a list page that holds it: one dump cannot say both.
+    for (const id of absent) if (docs.has(id)) fail(`${name}/${qid(id)}: a db_get file says that the document does not exist, and a list page of the dump holds it. Delete the dump folder and read again`);
     // A listed page with a nextCursor is not the last: when every saved page has one, a page is missing.
     if (pages.length && pages.every(Boolean)) fail(`${shownPath(sub)}: every saved page has a nextCursor, so the last page is missing. Call again with the cursor and save that page too`);
     cols.set(name, docs);
@@ -344,7 +382,7 @@ const ackValue = (e) => (e.cards ? Object.assign(e.write ? { write: e.write } : 
 // A page key is a key of DEFAULTS in the page; a script-only key is a key of SCRIPT_DEFAULTS. check writes the
 // keys of WRITTEN_KEYS itself; config.merged.json leaves out the keys of MERGED_OMIT.
 const WRITTEN_KEYS = ["settings"];
-const SCRIPT_DEFAULTS = { checks: [], standing: ["always", "never", "from now on"] };
+const SCRIPT_DEFAULTS = { checks: [], standing: ["always", "never", "from now on"], dump_hook: false };
 export const SCRIPT_KEYS = Object.keys(SCRIPT_DEFAULTS);
 const MERGED_OMIT = ["checks"];
 export const CONFIG_KEYS = Object.keys(P.DEFAULTS).filter((k) => !WRITTEN_KEYS.includes(k)).concat(SCRIPT_KEYS);
@@ -1449,6 +1487,9 @@ const REPLACED = 'another watcher took over. Report exactly: "replaced by a newe
 function cmdWaiting(a, log) {
   // The watcher does exactly what the one line says: no skip line here (read prints it to the owning session).
   if (!a.count) {                                                        // the form without --count
+    // --dump takes one folder: a word after it (waiting --dump <dir> .) would replace the folder without a word.
+    const extra = a._.slice(1).concat((a.dump || []).slice(1));
+    if (extra.length) fail(`waiting: ${q(String(extra[0]))} is not an argument of waiting. Run: node ${SELF} waiting --dump <dir>`);
     const list = waiting(readDump(one(a, "dump"), "batches"));
     log(list.length ? list.map((b) => qid(b.id)).join("\n") : "none"); return;
   }
@@ -2180,6 +2221,24 @@ function wakeProblems(raw) {
   if (v.poll_limit !== undefined && P.intIn(v.poll_limit, 1, 1000, null) === null) out.push("config wake.poll_limit: a whole number from 1 to 1000");
   return out;
 }
+// The line of check about the dump hook (hooks/save-dump.mjs): whether it is on, which artifact it follows, where the files land.
+// The hook reads .board/config.json and config.local.json (not the user file), so it is on only when one of them sets dump_hook.
+const HOOK_STATE_MAX = 32 * 1024 * 1024;   // MAX_STATE of hooks/save-dump.mjs
+const UUID_IN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function dumpHookLine(r, raw, a) {
+  if (raw.dump_hook !== true) return "dump hook: off (config dump_hook is not true). Reads are saved as dump files by hand, references/db-tools.md";
+  const [, b, l] = r.load.files;
+  if (![b, l].some((f) => f.exists && isPlain(readJson(f.file)) && readJson(f.file).dump_hook === true))
+    return "dump hook: off. dump_hook is set in the user file only, and the hook reads .board/config.json and .board/config.local.json";
+  if (r.dir !== path.resolve(BOARD_DIR)) return "dump hook: off for this state. The hook follows only .board/ under the session working directory, and this state is in " + shownPath(r.dir);
+  const slug = typeof r.st.slug === "string" && UUID_IN.test(r.st.slug) ? [r.st.slug] : null;
+  if (!slug) return "dump hook: on in the config, but the state records no artifact slug, so the hook cannot act and writes nothing. Run: node " + SELF + " check --slug <the UUID slug from the publish result>" + stateArg(a);
+  const d = path.relative(process.cwd(), path.join(r.dir, "dump")) || "dump";
+  // The hook reads the slug from the state, at most HOOK_STATE_MAX bytes of it: a larger state turns it off without a word.
+  const size = Math.max(fs.existsSync(r.file) ? fs.statSync(r.file).size : 0, Buffer.byteLength(JSON.stringify(r.st, null, 1) + "\n"));
+  if (size > HOOK_STATE_MAX) return `dump hook: on in the config, but the state is ${size} bytes, over the ${HOOK_STATE_MAX} bytes that the hook reads, so the hook writes nothing. Save each read by hand, as references/db-tools.md says`;
+  return `dump hook: on for artifact ${slug[0].toLowerCase()}. It runs in a Claude Code session whose working directory holds .board/ and saves a read of the cards, guides, meta, batches, responses or notes collection as ${d}/<collection>/<id>.txt (db_get) or page1.txt, page2.txt (db_list, db_query). Run the read tools, then the script; ${d} is still removed first`;
+}
 function cmdCheck(a, out) {
   // Its lines wait until no write is refused as unconfirmed: a refusal then stands alone, never after other output.
   const buf = [], log = (l) => buf.push(l), flush = () => buf.splice(0).forEach((l) => out(l));
@@ -2192,6 +2251,11 @@ function cmdCheck(a, out) {
     // An https link with no space or quote; the egress test bans a literal URL in this file, so the regex is escaped.
     if (!/^https:\/\/[^\s"'`\\]{1,300}$/.test(u)) fail("check --url: the https link of the artifact, with no space or quote");
     r.st.url = u;
+  }
+  if (a.slug) {
+    const s = one(a, "slug");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) fail("check --slug: the slug of the artifact is a UUID such as 123e4567-e89b-12d3-a456-426614174000, as the publish result shows it");
+    r.st.slug = s.toLowerCase();
   }
   const t = now();
   const rs = rulesState(r);
@@ -2227,6 +2291,7 @@ function cmdCheck(a, out) {
   errs.push(...statusProblems(raw), ...wakeProblems(raw));
   const ck = compileChecks(raw.checks === undefined ? [] : raw.checks);
   errs.push(...ck.problems);
+  if (raw.dump_hook !== undefined && typeof raw.dump_hook !== "boolean") errs.push("config dump_hook: true or false");
   if (r.config.standing !== undefined && !standingOk(r.config.standing)) errs.push("config standing: a list of 1 to 50 texts, each 1 to 40 characters");
   const rd = rs.write && rs.sections ? rulesDoc(r, rs, t) : null;
   if (rd) errs.push(...rd.errs);
@@ -2261,6 +2326,7 @@ function cmdCheck(a, out) {
   // Only check prints this note, among its notes and before any write: the lines of the other commands are parsed or passed on.
   const sp = stalePage(r, a);
   if (sp) log(sp);
+  { const dl = dumpHookLine(r, raw, a); if (dl) log(dl); }
   const rl = rulesLine(rs, "check", a);
   if (rl) log(rl);
   // A source that stays marked failed is named on every check, so that it is not forgotten.

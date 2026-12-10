@@ -87,6 +87,7 @@ For this plugin:
 - `skills/decision-board/scripts/board.mjs` and `skills/board-refresh/scripts/refresh.mjs` have no
   network access. They read and write local files and print the writes. The agent passes the
   writes to the database of the artifact through the user's own session.
+- `hooks/save-dump.mjs`, the opt-in hook of the plugin, has no network access. It writes only under `.board/dump/`, only when the config turns it on.
 - The launcher helper opens no network connection of its own. It starts only programs that the
   operator lists in a configuration file. An `ssh` entry goes to a host that the operator wrote
   there.

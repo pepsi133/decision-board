@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "mcp__claude-artifacts__db_get|mcp__claude-artifacts__db_list|mcp__claude-artifacts__db_query",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "timeout": 10,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/save-dump.mjs"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
