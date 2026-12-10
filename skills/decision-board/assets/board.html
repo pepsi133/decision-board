@@ -2837,7 +2837,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   function boxReady() { return boxPics.filter(function (e) { return !!e.ref && !e.saving; }); }
   // The note of the box pictures, written once like a note of Add note: the text of the box and every waiting picture. The
   // pictures leave the box when the write ends; a failed write gives them back. boxFlight: such a write is on the way.
-  // Meanwhile Add note does nothing, so one tap makes one note, and Send waits for it. The wait ends at PIC_WAIT_MS at the
+  // Meanwhile Add note writes nothing (it says so), so one tap makes one note, and Send waits for it. The wait ends at PIC_WAIT_MS at the
   // latest: then Add note and Send work again, and the pictures of the write stay in the box as "Saving" until it ends.
   // Resolves the note as written, or null.
   var boxFlight = null;
@@ -2856,10 +2856,13 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       // Text typed into the box while the write was on the way stays in the box.
       if ($("newnote").value.trim() === t) $("newnote").value = "";
       noteItem = ""; $("notestate").textContent = bySend ? "" : "Added, goes out with the next batch";
+      // A write that ends after the wait of PIC_WAIT_MS redraws too: its pictures leave the box or come back.
+      schedule();
       return doc;
     }, function (e) {
       list.forEach(function (x) { x.saving = false; });
       $("notestate").textContent = "Not saved: " + errText(e);
+      schedule();
       return null;
     });
     var p = new Promise(function (ok) {
@@ -2878,11 +2881,11 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   // text the box holds then: the latest text wins. A box emptied meanwhile adds nothing and clears the note state.
   var noteWait = false;
   // Add note: a note with only text is the note of the text, as it always was. Pictures waiting in the box make the note
-  // of saveBox, with the text. A tap while that note is on the way does nothing.
+  // of saveBox, with the text. A tap while that note is on the way writes nothing and says so; the typed text stays.
   function addNote() {
     var t = $("newnote").value.trim(), waited = noteWait, pics = boxReady().length;
     noteWait = false;
-    if (boxFlight) return;
+    if (boxFlight) { $("notestate").textContent = "A note with pictures is still saving. Press Add note again when it shows."; return; }
     if ((!t && !pics) || !db) {
       if (waited) $("notestate").textContent = "";
       else if (db && boxPics.some(function (e) { return !e.ref; })) $("notestate").textContent = "A picture is still uploading. Press Add note when it shows.";

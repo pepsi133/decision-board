@@ -181,6 +181,14 @@ ok("a note is written once: no code of the mutable draft note is left, and the n
   assert.ok(code.includes("    var n = unsentCount() + (boxReady().length ? 1 : 0), b = $(\"send\");"));
 });
 
+ok("the box keeps no record of note texts on the way: the text-only Add note path and Send's box text are main's", () => {
+  const code = fs.readFileSync(pageFile, "utf8");
+  for (const name of ["boxWriting", "boxSplit", "boxWritten", "boxSet"]) assert.ok(!new RegExp("\\b" + name + "\\b").test(code), name);
+  assert.ok(code.includes('    db.doc("notes/" + id).set(doc).then(function () {\n      $("newnote").value = ""; noteItem = ""; $("notestate").textContent = "Added, goes out with the next batch"; schedule();\n    }, function (e) { $("notestate").textContent = "Not saved: " + errText(e); });'));
+  assert.ok(code.includes('      if ($("newnote").value.trim() === t) $("newnote").value = "";'));
+  assert.ok(code.includes('saveBox($("newnote").value.trim(), true)'));
+});
+
 // ---- the note box and Send, the page code run against a fake database and fake timers.
 function boxPage(o) {
   o = o || {};
@@ -202,7 +210,7 @@ function boxPage(o) {
     msgs, deleted, uploads, st, hold, Blob, sending: false,
     setTimeout: (fn, ms) => { timers.push({ fn, ms, on: true }); return timers.length; }, clearTimeout: (i) => { if (timers[i - 1]) timers[i - 1].on = false; },
     URL: { createObjectURL: () => "blob:" + (++st.n), revokeObjectURL: (u) => revoked.push(u) },
-    showMsg: (m) => msgs.push(m), schedule: () => {}, render: () => {}, ready: () => true, flushAll: () => Promise.resolve([]),
+    showMsg: (m) => msgs.push(m), schedule: () => { st.sched = (st.sched || 0) + 1; }, render: () => {}, ready: () => true, flushAll: () => Promise.resolve([]),
     wakeAnchor: () => Promise.resolve(null), wakeAgent: () => Promise.resolve("none"), sentOutcome: () => {},
     $: (id) => (id === "newnote" ? el("v") : id === "notestate" ? el("state") : el("x")),
     saveResponse: (id, op) => { const r = Object.assign({}, ctx.resp.get(id) || { choice: "", note: "" }); const l = op(ctx.picsOf(r)); if (l.length) r.pics = l; else delete r.pics; ctx.resp.set(id, ctx.coerce("response", r)); return after("resp"); },
@@ -454,6 +462,36 @@ const WAIT = 60000;
     hold.note = null; fields.v = "after"; ctx.addNote(); await tick();
     assert.equal(sets(calls).length, 2, "Add note works again");
     assert.equal("pics" in sets(calls)[1][2], false, "the pictures of the hung write are not written twice");
+  });
+  await okA("a box note write that settles after the time limit redraws the page, whether it succeeds or fails", async () => {
+    for (const fail of [false, true]) {
+      const { ctx, uploads, hold, fire, fields, st } = boxPage();
+      uploads.push({ id: A }); ctx.takePictures([png], { kind: "note" }); await tick();
+      const g = gate(); hold.note = g.p; fields.v = "t";
+      ctx.addNote(); await tick();
+      fire(WAIT); await tick();
+      assert.equal(ctx.boxFlight, null);
+      const before = st.sched;
+      hold.noteFail = fail; g.open(); await tick();
+      assert.ok(st.sched > before, "schedule() ran when the write settled, fail " + fail);
+      assert.deepEqual(box(ctx), fail ? [[A, false]] : [], "fail " + fail);
+    }
+  });
+  await okA("Add note while a box note write is on the way writes nothing and says so in one line; the typed text stays", async () => {
+    const { ctx, calls, uploads, hold, fields } = boxPage();
+    uploads.push({ id: A }); ctx.takePictures([png], { kind: "note" }); await tick();
+    const g = gate(); hold.note = g.p; fields.v = "look";
+    ctx.addNote(); await tick();
+    assert.equal(fields.state, "Saving");
+    fields.v = "look and more";
+    ctx.addNote(); await tick();
+    assert.equal(sets(calls).length, 1, "no second note");
+    assert.equal(fields.state, "A note with pictures is still saving. Press Add note again when it shows.");
+    assert.equal(fields.v, "look and more", "the typed text stays as it is");
+    g.open(); await tick();
+    assert.deepEqual([fields.v, fields.state], ["look and more", "Added, goes out with the next batch"], "as on main: the box is cleared only when it holds the written text");
+    ctx.addNote(); await tick();
+    assert.deepEqual(sets(calls).map((c) => c[2].text), ["look", "look and more"]);
   });
   await okA("Remove of a written note deletes its files only while they are fresh and no batch holds the note", async () => {
     const { ctx, calls, uploads, deleted } = boxPage();
