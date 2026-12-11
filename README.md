@@ -101,10 +101,43 @@ A note write that never ends keeps its pictures as "Saving" until the page is re
 
 | Mode | How | Cost while idle | Cost per Send |
 |---|---|---|---|
-| `comment` (default) | Send posts a short comment to Claude, which wakes the session that watches the board; if the page cannot post it, a bar at the top says so and shows a Wake the agent button | none | one full read in the owning session |
-| `poll` (300 s, 24 polls) | a background watcher on a cheap model | 3 watcher tool calls per poll, 36 an hour, for at most 2 hours | the watcher's report, then one full read |
-| `both` (900 s, 32 polls) | a comment, and a slow poll that catches a missed one | 4 watcher tool calls per poll (the 900 s wait is two calls), 16 an hour, for at most 8 hours | one full read; a poll that sees the same batch adds a read that finds nothing |
-| `off` | you tell the agent to read the board | none | one full read |
+| `off` (default) | the agent reads the board at the start of a session and when you tell it to | none | one full read |
+| `poll` | a background watcher on a cheap model; `poll_seconds` and `poll_limit` are required, there is no default | 3 watcher tool calls per poll, each poll queries the batches that wait | the watcher's report, then one full read |
+| `comment` | Send posts a short comment to Claude; if the page cannot post it, a bar at the top says so and shows a Wake the agent button | none | one full read, when the comment reaches a session |
+| `both` | a comment, and a poll that catches a missed one; both poll values required | as `poll` | one full read; a poll that sees the same batch adds a read that finds nothing |
+
+A comment does not start a turn in a normal local session (the claude-artifacts MCP server attached), so `comment` does not wake such a
+session and nothing here promises an instant wake. `poll` is the way to be told while a session stays open. A poll needs the interval and the
+number of polls in the config, for example `{"wake": {"mode": "poll", "poll_seconds": 300, "poll_limit": 24}}` (2 hours). Their product is the maximum run time; over
+24 hours the script refuses to start the watcher unless you run `watch --long`, and the agent does that only on your clear request. A board that never
+named a mode used to be `comment` and is `off` now; a config that names `poll` or `both` without both values is refused by `check` and `watch` until it names them.
+
+The comment text is a bell with no instruction in it ("Board bell for the terminal session that owns this board. Nothing to do here: do not reply, do not
+read or change the board."), so an automatic replier has nothing to act on. A page published before 1.9 posts the older text; the session handles both alike.
+
+Upgrading: a page published before 1.9 keeps the old default (`comment`) and the old wake text until it is republished. `check` reports a stale page: run it, then republish as it says.
+
+### Ack ledger
+
+`ack` records each batch it handles in `.board/state.json`, once the array that carries the ack is confirmed. A batch that the database shows as handled at or
+after the time the state first ran 1.9, and that this clone never acked, is listed by `read` as waiting, flagged `[handled elsewhere]`: "marked handled, but not by this clone".
+It is a notice, not an order. Another session or device of the same board, a restored state or a slow clock can each make it legitimate. If another session of yours
+handled it, the agent runs `ack` to record it. If nobody did, it handles the answers and tells you. `ack` on such a batch records its id and stores its answers in
+`decisions.md` once; it writes nothing to the database and applies no control (this clone's copy of a card may be older than what the other session left),
+and it prints one line per control: the command to run if the other session did not apply it, or, for a control that has no command (assign, snooze, tags, dismiss or done switched off), that the operator must set it again on the board (the agent cannot press it, so the agent tells the operator). Batches handled before the upgrade are not flagged.
+
+Limits: the detection is per clone. A writer that leaves out `handled_at` is not detected, and neither is a device whose clock runs behind. The watcher does
+not look for such batches (its query is for status `sent`, which stays cheap); `read` at the start of a session or on request does, with the plain list
+of all batches (one read of the whole collection; `purge` keeps it short). When that list may be cut at its page limit, the script refuses saved pages that
+show it (a gap in the page numbers, a last page with a cursor). With one file per document, as the built-in data tool saves them, the script cannot tell a cut list.
+
+### Empty reads
+
+A read that matched nothing can leave no folder (the built-in data tool saves none for an empty collection), and so can a read that never ran. `read --dumped` and
+`adopt --dumped` refuse a dump whose collection folder is missing, unless the command gets `--none <collection>`. `--none` is the agent's statement that the read ran
+and matched nothing: the script cannot verify it, and it matches no reply text. The refusal says what to pass when nothing matched and what to do when the read never ran.
+The database tools and the dump hook always save a file (an empty list as `page1.txt`), so they need no `--none`. After a purge, a collection that the purge emptied also
+leaves no folder: the printed `if refused` line for the purge says so.
 
 You can also comment on one card without Send: select text inside the card, write or dictate a comment, and press
 "Send to Claude". The comment is a note on that card, and the agent handles it and resolves it.
@@ -247,8 +280,8 @@ No test renders the page in a browser, and no test covers the real database or a
 On a new board, with a phone and the terminal session side by side:
 
 1. Open the page on the phone. The title ends in `[DB]` and the cards show.
-2. Answer a card, add a note, press Send. Within a minute the session reads the batch (`wake.mode` `comment` or
-   `both`: a comment wakes it; `poll`: the watcher reports).
+2. Answer a card, add a note, press Send. With `wake.mode` `poll` the watcher reports within one poll interval; with the
+   default `off`, tell the session to read the board.
 3. Ask the agent to run `status --waiting 'confirm in terminal: test'`. The strip on the phone shows
    "Waiting for: confirm in terminal: test".
 4. Ask the agent to close a card with `close <id> --result 'done'` with no batch waiting. The card shows

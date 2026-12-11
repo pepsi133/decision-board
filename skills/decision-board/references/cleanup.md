@@ -16,7 +16,7 @@ An answer stays in `.board/decisions.md` either way, and `.board/purged/` keeps 
    `node S adopt cards --dump .board/dump --dumped --reply .board/reply.txt` with that reply written to the file, and pass its array if it prints one. Without
    this step the purged cards stay in the state, off the board.
 4. If a purge write is refused or its reply lost, do what the `if refused:` or `if the reply is lost:` lines under
-   that array say, in order: the purge first, then `cards`. If adopt stops and names a card, the operator changed
+   that array say, in order: the purge first, then `cards`. `adopt purge/<stamp>` needs the collections that the purge emptied: when one has no saved documents, add `--none <collection>` if its read ran and returned no documents, and read again if it did not. If adopt stops and names a card, the operator changed
    its answer since the dump; the card stays on the board. Run the purge again later.
 
 Pictures that answers or notes carried stay in the artifact's file store: `purge` deletes none, and `.board/purged/` holds only their references.
