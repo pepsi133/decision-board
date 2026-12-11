@@ -371,7 +371,7 @@ await okA("stdin that never closes, or never stops, ends the hook with exit 0", 
   assert.equal(code2, 0);
   assert.deepEqual(files(b), []);
 });
-ok("only a plain read is saved: no filter (not even the sent batches), order, access level or unknown argument, and no marker for them, except one line for a filtered batches query", () => {
+ok("only a plain read is saved: a filter (not even the sent batches), order, access level, unknown argument or limit outside 1 to 1000 is not, and only a read of the batches leaves a marker line", () => {
   const b = board();
   const docs = [["a", { id: "a" }, 1]];
   const MARK_B = "batches: this read is not saved (only a plain list with limit 1 to 1000 is). Delete the dump folder and read the batches with the plain list.";
@@ -729,7 +729,24 @@ ok("a dump saved by hand with no batches folder is read as none, hook on or off,
       assert.match(sh("read", "--dump", path.join(".board", "dump"), "--dumped", "--state", path.join(b.dir, "state.json")).lines.join("\n"), /no batches waiting/);
     }
   } finally { process.chdir(was); }
-  assert.doesNotMatch(fs.readFileSync(path.join(path.dirname(HOOK), "..", "skills", "decision-board", "scripts", "board.mjs"), "utf8"), /Read again what the line names, as the line says|needBatches/);
+  assert.doesNotMatch(fs.readFileSync(path.join(path.dirname(HOOK), "..", "skills", "decision-board", "scripts", "board.mjs"), "utf8"), /Read again what the line names, as the line says/);
+});
+ok("a batches read with cursor null is page1; a cursor of 10000 characters is a later page; one of 10001 leaves the batches marker", () => {
+  const b = board();
+  const docs = [["a", { id: "a" }, 1]];
+  for (const tool of ["db_list", "db_query"]) {
+    hook(b, tool, { collection: "batches", limit: 1000, cursor: null }, listBlocks(docs));
+    assert.deepEqual(files(b), ["batches", "batches/page1.txt"], "cursor null saves page1: " + files(b).join());
+    hook(b, tool, { collection: "batches", limit: 1000, cursor: "c".repeat(10000) }, listBlocks(docs));
+    assert.deepEqual(files(b), ["batches", "batches/page1.txt", "batches/page2.txt"], "a 10000-character cursor saves the next page: " + files(b).join());
+    hook(b, tool, { collection: "batches", limit: 1000, cursor: null }, listBlocks(docs));
+    assert.deepEqual(files(b), ["batches", "batches/page1.txt"], "a read without a cursor again drops the later pages");
+    assert.ok(!fs.existsSync(path.join(b.dump, "hook-skipped.txt")), "no marker for either");
+    fs.rmSync(b.dump, { recursive: true, force: true });
+  }
+  hook(b, "db_list", { collection: "batches", limit: 1000, cursor: "c".repeat(10001) }, listBlocks(docs));
+  assert.deepEqual(files(b), ["hook-skipped.txt"]);
+  assert.match(marks(b)[0], /^batches: this read is not saved/);
 });
 ok("the empty plain batches list and an empty db_query result are saved, and read as none", () => {
   const b = board();

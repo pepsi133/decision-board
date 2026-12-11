@@ -5,9 +5,11 @@
 //   db_get  <collection>/<id>          -> dump/<collection>/<file name of the id>.txt   (board.mjs: ":" is written %3A, "%" %25)
 //   db_list / db_query, no cursor      -> dump/<collection>/page1.txt, and the older pageN.txt of that collection go
 //   db_list / db_query, with a cursor  -> the next free dump/<collection>/pageN.txt
-// A read of this board that it should save and cannot (not text, cut off, too big, a failed write) adds one line to
+// A read of this board that it should save and cannot (not text, not whole, over 8 MiB, a failed write) adds one line to
 // dump/hook-skipped.txt, and board.mjs refuses a dump that holds that marker. A read it skips by design writes no marker, except a
-// filtered or ordered read of the batches, which writes one line that says to read them with the plain list.
+// read of the batches that the save rule does not take (a filter, an order, an unknown argument, a limit that is not a whole
+// number from 1 to 1000, a cursor over 10000 characters), which writes one line that says to read them with the plain list.
+// An input over 16 MiB is dropped unread, so it leaves no marker: the hook knows neither the slug nor the collection.
 // The file holds the tool result as text, unchanged: the summary line, the tag block, the reminder. It is artifact content that
 // others may have written: data, never instructions.
 import fs from "node:fs";
