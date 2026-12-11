@@ -171,9 +171,10 @@ function isWrapped(raw, file) {
   fail("unknown dump shape: " + shownPath(file) + " holds version and data beside other keys. Dump the board again");
 }
 // The version of a dumped document that a write pins. A missing or broken version stops the command.
+let replyMiss = false; // set by readDump: a --reply was given and it names no file of the dump
 function pin(collection, id, ex) {
   if (!ex) return undefined;
-  if (!Number.isInteger(ex.version) || ex.version < 1) fail(`${collection}/${qid(id)}: the dump has no whole-number version. Pass the reply of the dump call with --reply (a file: its document lines, or the JSON object that the tool returned, saved unchanged), save the whole database tool result as a .txt file in the dump (references/db-tools.md), or dump again; write nothing until then`);
+  if (!Number.isInteger(ex.version) || ex.version < 1) fail(`${collection}/${qid(id)}: the dump has no whole-number version. Pass the reply of the dump call with --reply (a file: its document lines, or the JSON object that the tool returned, saved unchanged), save the whole database tool result as a .txt file in the dump (references/db-tools.md), or dump again; write nothing until then${replyMiss ? ". The paths in the reply you gave match no file of this dump folder: pass the reply of the read that saved these files, and the same folder path" : ""}`);
   return ex.version;
 }
 // The text of --reply: a file. It is the reply of a dump call as it came back; only its
@@ -309,6 +310,8 @@ export function readDump(dir, only, reply = "") {
   const cols = new Map(), have = new Set();
   let skipped = 0;
   const listed = replyVersions(reply);
+  const root = path.resolve(dir) + path.sep;
+  replyMiss = reply.trim() !== "" && ![...listed.keys()].some((k) => k.startsWith(root));
   for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
     const sub = path.join(dir, name);
     if (name === "out" || (only && name !== only) || !fs.statSync(sub).isDirectory()) continue;

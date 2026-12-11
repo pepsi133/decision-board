@@ -9,7 +9,7 @@ A private claude.ai artifact with a database. You post cards and guides, the ope
 and presses Send, and the page writes one batch. For one quick question, ask in the terminal instead.
 
 `S` is `scripts/board.mjs` beside this file. `.board/` is a folder in your working tree (the script keeps
-it out of git with its own `.gitignore`, or `check` says why not). The calls `P1` to `P7` are in *Platform execution notes*. Read a reference only when a step names it.
+it out of git with its own `.gitignore`, or `check` says why not). The calls `P1` to `P7` are in *Platform execution notes*.
 
 ## Script rules
 
@@ -102,7 +102,7 @@ Claude Code with the claude.ai `Artifact` and `ArtifactData` tools. Load `Artifa
 - `P1`, publish: see `references/build.md`, Platform execution notes. Only `P1` loads `artifact-capabilities`; the daily steps use `ArtifactData` alone, never load it, never read the page.
 - `P2`, dump one collection; the reply has one line per document, with its version:
   `{"action": "list", "url": URL, "collection": "<name>", "out_dir": ".board/dump", "query": {"limit": 1000}}`
-- A data-tool call from a script returns an object: save it as JSON and pass it with `--reply`.
+- From a script, call the tool directly, with no `ToolSearch`; its object reply: save as JSON, pass with `--reply`.
 - `P3`, write: `{"action": "batch", "url": URL, "writes": <the printed array>}`.
 - `P4`, all batches (`read` finds the waiting ones):
   `{"action": "list", "url": URL, "collection": "batches", "out_dir": ".board/dump", "query": {"limit": 1000}}`

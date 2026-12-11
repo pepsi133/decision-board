@@ -12,7 +12,7 @@ the last printed one is unconfirmed:
 1. Every array passed: run `node S confirm`, or run the command again with `--confirmed`.
 2. A `P3` call was refused: run the `if refused:` line under that array. It names a dump **with versions** as
    `SKILL.md` defines it, then an `adopt` command that ends with `--reply <file>`. Write the `P2` replies, as returned,
-   to that file with your file tool (several replies: one after the other; a reply that came back as an object, as JSON, as it is), then run the command. Only the document lines of the reply count. If `adopt` prints an
+   to that file with your file tool (several replies: one after the other; a reply that came back as an object, as JSON, as it is), then run the command. One `--reply` file holds one form only: document lines, or the JSON object of a call from a script. In the lines form only the document lines count; in the object form only the paths under `saved.files` count. If `adopt` prints an
    array, pass it and confirm; if it says the board holds the write, nothing is left to pass.
 3. The reply was lost, or you do not know whether you passed the array: run the `if the reply is lost:` line,
    `node S push <key>`. It prints the same array again. Pass it, then confirm. If the board refuses it because it

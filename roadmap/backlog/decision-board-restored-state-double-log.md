@@ -19,5 +19,4 @@ the duplicate is a log row, not a data loss. The effect is small.
 
 ## Open questions
 
-- Whether the cause is the ledger or the `unlogged` list of the state. This entry was not reproduced at
-  this commit, so read it as a report to verify.
+- Whether the cause is the ledger or the `unlogged` list of the state. This entry was not reproduced, so read it as a report to verify.

@@ -4639,6 +4639,15 @@ ok("--reply: the object form is taken only through saved.files paths of files in
   // an object saved as text lines of the same file: the lines still work, and the empty reply gives nothing
   assert.deepEqual(read('- "config"  9 bytes  version 6  ' + JSON.stringify(abs("meta", "config.json"))), [6, undefined], "text lines");
   assert.deepEqual(read(""), [undefined, undefined]);
+  // a later object that is complete but not valid JSON: the object form gives nothing
+  assert.deepEqual(read(good + '\n{"db_read": }'), [undefined, undefined], "a later invalid object");
+  // two text lines for one path with different versions: no version
+  const twice = (v1, v2) => ['- "config"  9 bytes  version ' + v1 + "  " + JSON.stringify(abs("meta", "config.json")), '- "config"  9 bytes  version ' + v2 + "  " + JSON.stringify(abs("meta", "config.json"))].join("\n");
+  assert.deepEqual(read(twice(6, 7))[0], undefined, "text lines that disagree");
+  assert.deepEqual(read(twice(6, 6))[0], 6, "text lines that agree");
+  // a newline or a byte order mark before the object
+  assert.deepEqual(read("\n" + good), [3, 2], "a leading newline");
+  assert.deepEqual(read("\uFEFF" + good), [3, 2], "a byte order mark");
   assert.equal(replyVersions(JSON.stringify(list([file("config", 3)]))).size, 1);
 });
 ok("--reply: a reply of another read cannot pin the files of this dump (the data-loss case)", () => {
@@ -4653,6 +4662,7 @@ ok("--reply: a reply of another read cannot pin the files of this dump (the data
   const other = path.join(b.dir, "other"), objs = dumpObjects(b.db, other);
   const ad = pinWith(objs.map((o) => JSON.stringify(o)).join("\n"));
   assert.deepEqual([ad.code, /^cards\/main: the dump has no whole-number version/.test(ad.lines[0]), writesOf(ad.lines).length], [1, true, 0], ad.text);
+  assert.match(ad.lines[0], /match no file of this dump folder: pass the reply of the read that saved these files/, "the hint for a reply of another folder");
   // the text form of the same read is refused the same way
   const txt = pinWith(dump(b.db, other, { builtin: true }).join("\n"));
   assert.deepEqual([txt.code, /^cards\/main: the dump has no whole-number version/.test(txt.lines[0])], [1, true], txt.text);
