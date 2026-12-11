@@ -6,8 +6,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { run, readDump, COMMANDS, FLAGS, CONFIG_KEYS, SCRIPT_KEYS, mergeLayers, pageDefaults, compileChecks, checkHits, checkFields } from "../skills/decision-board/scripts/board.mjs";
-import { applyBatch, dump, readDb, writeDb, writesOf } from "./fakedb.mjs";
+import { run, readDump, replyVersions, COMMANDS, FLAGS, CONFIG_KEYS, SCRIPT_KEYS, mergeLayers, pageDefaults, compileChecks, checkHits, checkFields } from "../skills/decision-board/scripts/board.mjs";
+import { applyBatch, dump, dumpObjects, readDb, writeDb, writesOf } from "./fakedb.mjs";
 import { makeTmp, removeTmp } from "./_tmp.mjs";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
@@ -449,7 +449,7 @@ ok("--reply: a document without a reply line stops the command and says to pass 
   fs.writeFileSync(vt, fs.readFileSync(vt, "utf8").split("\n").filter((l) => !l.includes("cards/main.json")).join("\n"));
   const ad = cmd(b, "adopt", "--dump", b.dump, "--dumped", "--reply", vt), plainAd = cmd(b, "adopt", "--dump", b.dump, "--dumped");
   assert.equal(plainAd.lines[0], ad.lines[0], "no --reply: the same refusal, which names --reply");
-  assert.deepEqual([ad.code, ad.lines[0]], [1, "cards/main: the dump has no whole-number version. Pass the reply text of the dump call with --reply (a file), save the whole database tool result as a .txt file in the dump (references/db-tools.md), or dump again; write nothing until then"]);
+  assert.deepEqual([ad.code, ad.lines[0]], [1, "cards/main: the dump has no whole-number version. Pass the reply of the dump call with --reply (a file: its document lines, or the JSON object that the tool returned, saved unchanged), save the whole database tool result as a .txt file in the dump (references/db-tools.md), or dump again; write nothing until then"]);
 });
 ok("--reply: the reply text of the dump call, as a file, gives the versions; other lines of it are ignored", () => {
   const b = fresh();
@@ -4591,5 +4591,102 @@ ok("dump files: ids that need encoding in a file name are read under their own i
   assert.deepEqual([txt.col("responses").get("a:b").version, txt.col("guides").get("x%y").version], [5, 6]);
   saveTo(dir, "responses/zz.txt", getText(5, Object.assign({ itemId: "a:b" }, data)));
   assert.throws(() => readDump(dir), /In responses\/ the file is a%3Ab\.txt, not "zz\.txt"/, "another name is refused, and the message names the encoded file");
+});
+ok("--reply: the object form is taken only through saved.files paths of files in the dump (the shapes the data tool returns)", () => {
+  const dir = path.join(tmp, "objrep-" + n), abs = (...p) => path.resolve(dir, ...p), at = "2026-01-02T00:00:00.000000Z";
+  saveTo(dir, "meta/config.json", JSON.stringify({ title: "t" }));
+  saveTo(dir, "meta/wake.json", JSON.stringify({ mode: "off" }));
+  const file = (id, v, p = abs("meta", id + ".json")) => ({ id, path: p, bytes: 9, version: v, updatedAt: at });
+  const read = (reply) => { const d = readDump(dir, undefined, typeof reply === "string" ? reply : JSON.stringify(reply)).col("meta"); return [d.get("config").version, d.get("wake").version]; };
+  const list = (files, docs = files.map((f) => ({ id: f.id, data: {}, version: f.version, updatedAt: at })), more = {}) => ({ db_read: Object.assign({ op: "list", collection: "meta", docs, saved: { dir: abs("meta"), files, skipped: [] } }, more) });
+  // list with out_dir, absolute paths: compact and indented
+  assert.deepEqual(read(list([file("config", 3), file("wake", 2)])), [3, 2]);
+  assert.deepEqual(read(JSON.stringify(list([file("config", 3), file("wake", 2)]), null, 2)), [3, 2], "indented");
+  // get with out_dir
+  const get = (v) => ({ db_read: { op: "get", collection: "meta", doc_id: "config", found: true, docs: [{ id: "config", data: {}, version: v, updatedAt: at }], saved: { dir: abs("meta"), files: [file("config", v)], skipped: [] } } });
+  assert.deepEqual(read(JSON.stringify(get(4)) + "\n" + JSON.stringify(list([file("wake", 2)]))), [4, 2], "several objects one after the other");
+  // multi-page list: one object per page, a next_cursor on the first
+  assert.deepEqual(read(JSON.stringify(list([file("config", 3)], undefined, { next_cursor: "c" })) + JSON.stringify(list([file("wake", 2)]))), [3, 2], "pages");
+  // no version from docs[]: a get or a list without out_dir (no saved), a get of a missing document, an empty list
+  const noOut = { db_read: { op: "list", collection: "meta", docs: [{ id: "config", data: { title: "t" }, version: 3, updatedAt: at }, { id: "wake", data: {}, version: 2, updatedAt: at }] } };
+  assert.deepEqual(read(noOut), [undefined, undefined], "docs[] gives no version (mutant: take docs versions)");
+  const docsOnly = list([file("config", 3), file("wake", 2)]); docsOnly.db_read.saved.files = [];
+  assert.deepEqual(read(docsOnly), [undefined, undefined], "a saved with no files, docs with versions");
+  const notSame = list([file("config", 3)]); notSame.db_read.docs[0].version = 9;
+  assert.deepEqual(read(notSame)[0], 3, "the version of the file entry, not of docs[]");
+  assert.deepEqual(read({ db_read: { op: "get", collection: "meta", doc_id: "nosuchdoc", found: false } }), [undefined, undefined], "a missing document");
+  assert.deepEqual(read({ db_read: { op: "list", collection: "meta", docs: [], saved: { dir: abs("meta"), files: [], skipped: [] } } }), [undefined, undefined], "an empty list");
+  // path: a file in another folder, a relative path of the cwd, and the id of an entry whose path is not on disk
+  assert.deepEqual(read(list([file("config", 3, "/elsewhere/meta/config.json"), file("wake", 2, path.join(tmp, "objrep-other-" + n, "meta", "wake.json"))])), [undefined, undefined], "a path outside this dump: no version, not by id (mutant: byId)");
+  assert.deepEqual(read(list([file("config", 3, abs("meta", "wake.json"))])), [undefined, 3], "the path names the file, not the id");
+  const rel = path.relative(process.cwd(), abs("meta", "config.json"));
+  assert.deepEqual(read(list([file("config", 5, rel)])), [5, undefined], "a path relative to the cwd");
+  // a version that is no safe integer >= 1
+  for (const v of ["3", 0, -1, 1.5, 2 ** 53, null, true]) assert.deepEqual(read(list([file("config", v)])), [undefined, undefined], "version " + String(v));
+  // duplicates: the same version twice stands, different versions refuse that file only
+  assert.deepEqual(read(list([file("config", 3), file("config", 3), file("wake", 2)])), [3, 2], "same version twice");
+  assert.deepEqual(read(list([file("config", 3), file("config", 4), file("wake", 2)])), [undefined, 2], "different versions: no version for that file");
+  assert.deepEqual(read(JSON.stringify(get(3)) + JSON.stringify(get(4))), [undefined, undefined], "the same file in two objects");
+  // strict parse: text around, a broken span, a trailing word, an inner object alone, no db_read key give nothing
+  const good = JSON.stringify(list([file("config", 3), file("wake", 2)]));
+  for (const bad of ["Result:\n" + good, good + "\nthe end", good + "{", good + "{}x", "{" + good, JSON.stringify(list([file("config", 3)]).db_read), JSON.stringify({ x: list([file("config", 3)]) }), JSON.stringify({ db_read: [list([file("config", 3)])] })])
+    assert.deepEqual(read(bad), [undefined, undefined], bad.slice(0, 40));
+  // a broken second span spoils the whole object form
+  assert.deepEqual(read(good + '\n{"db_read": '), [undefined, undefined], "one span fails: nothing");
+  // strings with braces, quotes and escapes inside a span do not move its end
+  const tricky = list([file("config", 3)]); tricky.db_read.docs[0].data = { t: 'x\\"}}}}} { "' };
+  assert.deepEqual(read(JSON.stringify(tricky) + "\n" + JSON.stringify(list([file("wake", 2)]))), [3, 2], "braces and escapes in strings");
+  // an object saved as text lines of the same file: the lines still work, and the empty reply gives nothing
+  assert.deepEqual(read('- "config"  9 bytes  version 6  ' + JSON.stringify(abs("meta", "config.json"))), [6, undefined], "text lines");
+  assert.deepEqual(read(""), [undefined, undefined]);
+  assert.equal(replyVersions(JSON.stringify(list([file("config", 3)]))).size, 1);
+});
+ok("--reply: a reply of another read cannot pin the files of this dump (the data-loss case)", () => {
+  const b = fresh();
+  setState(b, (st) => { delete st.next.cards; });
+  assert.throws(() => apply(b, cmd(b, "close", "disk-size")), /if_version is required/);
+  const st0 = fs.readFileSync(b.state, "utf8"), pinWith = (reply) => { fs.writeFileSync(b.state, st0); const rf = path.join(tmp, "objreply-" + n + ".txt"); fs.writeFileSync(rf, reply); return cmd(b, "adopt", "--dump", b.dump, "--dumped", "--reply", rf); };
+  // read 1 saves the files into b.dump, with no version in them
+  const first = dumpObjects(b.db, b.dump);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(b.dump, "cards", "main.json"), "utf8")).version, undefined, "the file holds no version");
+  // another writer changes the board; read 2 saves into another folder: its object holds a newer version for other paths
+  const other = path.join(b.dir, "other"), objs = dumpObjects(b.db, other);
+  const ad = pinWith(objs.map((o) => JSON.stringify(o)).join("\n"));
+  assert.deepEqual([ad.code, /^cards\/main: the dump has no whole-number version/.test(ad.lines[0]), writesOf(ad.lines).length], [1, true, 0], ad.text);
+  // the text form of the same read is refused the same way
+  const txt = pinWith(dump(b.db, other, { builtin: true }).join("\n"));
+  assert.deepEqual([txt.code, /^cards\/main: the dump has no whole-number version/.test(txt.lines[0])], [1, true], txt.text);
+  // the object of the read that saved into this dump pins it
+  const ok1 = pinWith(first.map((o) => JSON.stringify(o)).join("\n") + "\n");
+  assert.equal(ok1.code, 0, ok1.text);
+  assert.equal(writesOf(ok1.lines)[0][0].if_version, 3);
+  // the object saved as a .txt result in a collection folder holds no document data: a clear refusal
+  fs.writeFileSync(path.join(b.dump, "cards", "result.txt"), JSON.stringify(objs[0]));
+  const res = cmd(b, "adopt", "--dump", b.dump, "--dumped");
+  assert.match(res.lines[0], /the object form of a data-tool reply: it holds versions, not the documents\. Pass it as the command's --reply file/);
+});
+ok("check -> refused -> adopt -> confirm: a fresh state for a board that has meta/config, in the text and the object form", () => {
+  for (const form of ["text", "object"]) {
+    const b = fresh(false);
+    writeDb(b.db, new Map([["meta", new Map([["config", { version: 7, data: { title: "Old board" } }]])]]));
+    const c = strict(b, "check");
+    assert.equal(c.code, 0, c.text);
+    const w = writesOf(c.lines)[0][0];
+    assert.deepEqual([w.collection, w.doc_id, w.if_version], ["meta", "config", undefined], "a fresh state has no pin");
+    assert.throws(() => applyBatch(b.db, writesOf(c.lines)[0]), /exists, if_version is required/, "the board refuses it");
+    const refused = c.lines.find((l) => l.startsWith("if refused:"));
+    assert.match(refused, /then P2 meta with versions, then node \S+ adopt meta\/config --dump .* --dumped --reply /);
+    // The recovery: dump meta, write the reply, one adopt, pass its array, confirm.
+    const reply = form === "text" ? dump(b.db, b.dump, { builtin: true }).join("\n") : dumpObjects(b.db, b.dump).map((o) => JSON.stringify(o)).join("\n");
+    fs.writeFileSync(rpl(b), reply + "\n");
+    const ad = strict(b, "adopt", "meta/config", "--dump", b.dump, "--dumped", "--reply", rpl(b));
+    assert.equal(ad.code, 0, form + ": " + ad.text);
+    const aw = writesOf(ad.lines);
+    assert.deepEqual([aw.length, aw[0][0].if_version], [1, 7], form);
+    aw.forEach((x) => applyBatch(b.db, x));
+    assert.equal(strict(b, "confirm").code, 0);
+    assert.deepEqual([doc(b, "meta", "config").version, state(b).next["meta/config"]], [8, 8], form);
+    assert.equal(strict(b, "check").text.includes("config: unchanged"), true, form + ": nothing left to write");
+  }
 });
 removeTmp(tmp);

@@ -55,6 +55,24 @@ export function dump(dir, out, opts = {}) {
   }
   return lines;
 }
+// The same dump as the reply of a call from a script: an object, one per collection, in the shape that the built-in data tool
+// returns there ({db_read: {op, collection, docs: [{id, data, version, updatedAt}], saved: {dir, files: [...], skipped}}}).
+// Its docs carry no data of their own (data is {}), the files hold the data; the versions are only in the object.
+export function dumpObjects(dir, out, opts = {}) {
+  dump(dir, out, Object.assign({ builtin: true }, opts));
+  const replies = [], db = readDb(dir);
+  for (const [c, m] of db) {
+    if (!m.size) continue;
+    const docs = [], files = [], at = "2026-01-02T00:00:00.000000Z";
+    for (const [id, d] of m) {
+      const f = path.resolve(out, c, fname(id) + ".json");
+      docs.push({ id, data: {}, version: d.version, updatedAt: at });
+      files.push({ id, path: f, bytes: fs.statSync(f).size, version: d.version, updatedAt: at });
+    }
+    replies.push({ db_read: { op: "list", collection: c, docs, saved: { dir: path.resolve(out, c), files, skipped: [] } } });
+  }
+  return replies;
+}
 function merge(old, upd) {
   const out = Object.assign({}, old);
   for (const [k, v] of Object.entries(upd)) out[k] = v && typeof v === "object" && !Array.isArray(v) && out[k] && typeof out[k] === "object" && !Array.isArray(out[k]) ? merge(out[k], v) : v;

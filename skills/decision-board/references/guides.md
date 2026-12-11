@@ -27,9 +27,10 @@ needs: the dump step starts with `rm -rf`.
 
 ## The reply for `--reply <file>`
 
-Pass the text of the `P2` reply as it came back. It holds one line per guide:
-`- "backlog"  1204 bytes  version 2  ".board/dump/guides/backlog.json"`. Only such a line gives the script a
-version. Never write a reply yourself: `[]` and JSON are no reply.
+Pass the `P2` reply as it came back, saved unchanged. It is either the lines, one per guide:
+`- "backlog"  1204 bytes  version 2  ".board/dump/guides/backlog.json"`, or the JSON object that the tool returned, whose
+`saved.files` give each file path and version. Only a line or a `saved.files` entry for a file in the dump gives the script a
+version. Never write a reply yourself: `[]` is no reply.
 
 - The collection is empty: `P2` returns no guide line, and `--reply <file>` takes that text. A guide that is not in the
   dump is new, and the command prints a `set` with no `if_version`. The board refuses it if the guide exists: run the

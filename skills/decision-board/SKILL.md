@@ -19,7 +19,7 @@ it out of git with its own `.gitignore`, or `check` says why not). The calls `P1
   before it, not its own), or run `node S confirm` (every array).
 - A **dump** is `rm -rf .board/dump`, then the calls the step names (`P2` for a named collection). A read
   that matched nothing may leave no folder: if it ran and returned no documents, pass `--none <collection>` to the `read` or `adopt` that needs it (the script cannot verify it). A dump **with versions** is passed on with the command's `--reply <file>`:
-  write the `P2` reply text, exactly as returned, to that file with your file tool.
+  write the `P2` reply, exactly as returned, to that file with your file tool.
   Never write that text yourself.
 - A refused write, a lost reply, or a refusal that says `Not confirmed`: read `references/writes.md` and follow it.
   Never edit an `if_version` by hand.
@@ -102,6 +102,7 @@ Claude Code with the claude.ai `Artifact` and `ArtifactData` tools. Load `Artifa
 - `P1`, publish: see `references/build.md`, Platform execution notes. Only `P1` loads `artifact-capabilities`; the daily steps use `ArtifactData` alone, never load it, never read the page.
 - `P2`, dump one collection; the reply has one line per document, with its version:
   `{"action": "list", "url": URL, "collection": "<name>", "out_dir": ".board/dump", "query": {"limit": 1000}}`
+- A data-tool call from a script returns an object: save it as JSON and pass it with `--reply`.
 - `P3`, write: `{"action": "batch", "url": URL, "writes": <the printed array>}`.
 - `P4`, all batches (`read` finds the waiting ones):
   `{"action": "list", "url": URL, "collection": "batches", "out_dir": ".board/dump", "query": {"limit": 1000}}`

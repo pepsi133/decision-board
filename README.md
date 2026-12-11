@@ -129,7 +129,7 @@ and it prints one line per control: the command to run if the other session did 
 Limits: the detection is per clone. A writer that leaves out `handled_at` is not detected, and neither is a device whose clock runs behind. The watcher does
 not look for such batches (its query is for status `sent`, which stays cheap); `read` at the start of a session or on request does, with the plain list
 of all batches (one read of the whole collection; `purge` keeps it short). When that list may be cut at its page limit, the script refuses saved pages that
-show it (a gap in the page numbers, a last page with a cursor). With one file per document, as the built-in data tool saves them, the script cannot tell a cut list.
+show it (a gap in the page numbers, a last page with a cursor). With one file per document, as the built-in data tool saves them, the script cannot tell a cut list. The object form of a reply is not checked for a `next_cursor`: a cut list is not detected there either.
 
 ### Empty reads
 

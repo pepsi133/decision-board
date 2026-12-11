@@ -40,7 +40,7 @@ const USAGE = `Usage: node ${SELF} <command> ... [--state <file>]
   guide [<file.md>] --id <id> [--kind text|status|reference] [--item <card id>] [--archive | --delete] --dump <dir> [--reply <file>]
   purge (--ids <id>... | --closed-before <YYYY-MM-DD>) --dump <dir> [--reply <file>]
   adopt [cards | guides/<id> | meta/config | meta/status | batches/<id> | purge/<stamp>] --dump <dir> --dumped [--reply <file>] [--none <collection>]...   after a refused write: merge the board copy, print the write again
-  --reply: the reply text of the dump call with versions, as a file; its document lines give the versions
+  --reply: the reply of the dump call with versions, as a file: its document lines, or the object that the data tool returned, saved as JSON unchanged
   push [cards | guides/<id> | meta/config | meta/status | batches/<id> | purge/<stamp>]   print the last write of a document again
 Every command that prints a write refuses while an earlier array is not confirmed; --confirmed on it says the array of the last printing command passed, confirm says every array passed.
 --state defaults to .board/state.json; config.json, config.local.json, config.merged.json, rules.md, out/, purged/ and decisions.md sit beside it.
@@ -173,7 +173,7 @@ function isWrapped(raw, file) {
 // The version of a dumped document that a write pins. A missing or broken version stops the command.
 function pin(collection, id, ex) {
   if (!ex) return undefined;
-  if (!Number.isInteger(ex.version) || ex.version < 1) fail(`${collection}/${qid(id)}: the dump has no whole-number version. Pass the reply text of the dump call with --reply (a file), save the whole database tool result as a .txt file in the dump (references/db-tools.md), or dump again; write nothing until then`);
+  if (!Number.isInteger(ex.version) || ex.version < 1) fail(`${collection}/${qid(id)}: the dump has no whole-number version. Pass the reply of the dump call with --reply (a file: its document lines, or the JSON object that the tool returned, saved unchanged), save the whole database tool result as a .txt file in the dump (references/db-tools.md), or dump again; write nothing until then`);
   return ex.version;
 }
 // The text of --reply: a file. It is the reply of a dump call as it came back; only its
@@ -181,7 +181,7 @@ function pin(collection, id, ex) {
 function replyText(a) {
   const f = one(a, "reply");
   if (!f) return "";
-  try { return fs.readFileSync(f, "utf8"); } catch (e) { fail(`--reply ${shownPath(f)}: cannot read it (${e.code || e.message}). Give the reply text of the dump call, as a file; with the MCP database tools save each result as a .txt file in the collection folder of the dump and leave --reply out (references/db-tools.md)`); }
+  try { return fs.readFileSync(f, "utf8"); } catch (e) { fail(`--reply ${shownPath(f)}: cannot read it (${e.code || e.message}). Give the reply of the dump call (its lines, or the JSON object that the tool returned), as a file; with the MCP database tools save each result as a .txt file in the collection folder of the dump and leave --reply out (references/db-tools.md)`); }
 }
 // A saved result of a database tool (db_get, db_list, db_query), unchanged: a JSON summary, then the documents, one JSON
 // object per line, between an opening and a closing tag line, then a reminder. The summary's notice names the tag, which
@@ -202,6 +202,7 @@ function toolReply(text, shown) {
   const parse = (s) => { try { const v = JSON.parse(s); return isPlain(v) ? v : null; } catch (e) { return null; } };
   const sum = parse(head.join("\n").trim()) || head.map(parse).find(Boolean);
   if (!sum) bad("no JSON summary of a database call before the documents");
+  if (Object.hasOwn(sum, "db_read")) bad("this is the object form of a data-tool reply: it holds versions, not the documents. Pass it as the command's --reply file and keep the .json files that the call saved");
   const get = Object.hasOwn(sum, "exists"), more = typeof sum.nextCursor === "string" && sum.nextCursor !== "", rows = [];
   if (at >= 0) {
     const name = TAG_LINE.exec(lines[at])[1], end = lines.indexOf("</" + name + ">", at + 1);
@@ -258,6 +259,40 @@ const sameData = (x, y) => {
   const canon = (v) => (Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.keys(v).sort().map((k) => [k, canon(v[k])]) : v);
   return JSON.stringify(canon(x)) === JSON.stringify(canon(y));
 };
+// The versions that a reply of the dump call gives, one rule for every command that takes --reply, as a Map from the resolved
+// path of a file to its version. Two forms. Text lines: "<id>"  <n> bytes  version <v>  "<path>". The object the data tool
+// returned, saved unchanged: {"db_read": {..., saved: {files: [{id, path, version}]}}}, one or several one after the other.
+// The object form gives a version only through saved.files[].path, and the reader takes it only for the file at that same path
+// in the dump it reads; docs[] is never read. Anything else in the text (a span that is not a whole JSON object) gives nothing.
+function jsonSpans(text) {
+  const out = [], t = text.trim();
+  for (let i = 0; i < t.length;) {
+    if (t[i] !== "{") return null;
+    let depth = 0, str = false, j = i;
+    for (; j < t.length; j++) {
+      const c = t[j];
+      if (str) { if (c === "\\") j++; else if (c === '"') str = false; } else if (c === '"') str = true; else if (c === "{") depth++; else if (c === "}" && --depth === 0) break;
+    }
+    if (j >= t.length) return null;
+    try { out.push(JSON.parse(t.slice(i, j + 1))); } catch (e) { return null; }
+    for (i = j + 1; /\s/.test(t[i] || ""); i++);
+  }
+  return out;
+}
+export function replyVersions(reply) {
+  const got = new Map(), clash = new Set();
+  const put = (p, v) => { const k = path.resolve(p); if (got.has(k) && got.get(k) !== v) clash.add(k); got.set(k, v); };
+  for (const ln of reply.split(/\r?\n/)) {
+    const m = /\sversion (\d+)\s+("(?:[^"\\]|\\.)*")\s*$/.exec(ln);
+    if (m) try { put(JSON.parse(m[2]), Number(m[1])); } catch (e) { /* not a reply line */ }
+  }
+  for (const o of jsonSpans(reply) || []) {
+    const x = isPlain(o) ? o.db_read : null, files = isPlain(x) && isPlain(x.saved) && Array.isArray(x.saved.files) ? x.saved.files : [];
+    for (const e of files) if (isPlain(e) && Number.isSafeInteger(e.version) && e.version >= 1 && typeof e.path === "string" && e.path) put(e.path, e.version);
+  }
+  for (const k of clash) got.delete(k);
+  return got;
+}
 export function readDump(dir, only, reply = "") {
   if (!dir) fail("--dump <dir> is required");
   if (fs.existsSync(dir) && !fs.statSync(dir).isDirectory()) fail(`--dump ${shownPath(dir)}: not a folder. Give the dump folder`);
@@ -271,13 +306,9 @@ export function readDump(dir, only, reply = "") {
     first = first.replace(/[^\x20-\x7e]/g, "?").slice(0, 300).replace(/\.$/, "") || "no line";
     fail(`the dump hook left a marker: ${first}. Delete the dump folder, then read again what the line names; or save it by hand and delete the marker alone: rm ${shq(path.resolve(mk))}`);
   }
-  const cols = new Map(), listed = new Map(), have = new Set();
+  const cols = new Map(), have = new Set();
   let skipped = 0;
-  // The quoted path of a reply line, absolute or relative to the cwd, names the file.
-  for (const ln of reply.split(/\r?\n/)) {
-    const m = /\sversion (\d+)\s+("(?:[^"\\]|\\.)*")\s*$/.exec(ln);
-    if (m) try { listed.set(path.resolve(JSON.parse(m[2])), Number(m[1])); } catch (e) { /* not a reply line */ }
-  }
+  const listed = replyVersions(reply);
   for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
     const sub = path.join(dir, name);
     if (name === "out" || (only && name !== only) || !fs.statSync(sub).isDirectory()) continue;
