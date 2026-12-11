@@ -381,6 +381,18 @@ ok("adopt: a create onto an existing document takes the board's version; a missi
   assert.deepEqual(ad.lines.slice(0, 1), ["cards: write again, pinned to a create"]);
   assert.equal(writesOf(ad.lines)[0][0].if_version, undefined);
 });
+ok("a dump folder that was never created (empty result) reads as no batches waiting and adopt still creates", () => {
+  // The built-in data tool creates no folder for an empty result, so the dump folder is not created here either.
+  const b = fresh(), none = path.join(b.dir, "never-created");
+  assert.equal(fs.existsSync(none), false);
+  const rd = cmd(b, "read", "--dump", none, "--dumped");
+  assert.equal(rd.code, 0);
+  assert.equal(rd.text, "no batches waiting");
+  const ad = cmd(b, "adopt", "cards", "--dump", none, "--dumped");
+  assert.equal(ad.code, 0);
+  assert.deepEqual(ad.lines.slice(0, 1), ["cards: write again, pinned to a create"]);
+  assert.equal(writesOf(ad.lines)[0][0].if_version, undefined);
+});
 ok("--reply: adopt pins to the version of the reply line of a data-only file; a path relative to the cwd counts", () => {
   const b = fresh();
   setState(b, (st) => { delete st.next.cards; });
