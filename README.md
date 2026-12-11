@@ -207,7 +207,20 @@ bash helper/install-macos.sh                # macOS: install
 
 The install script copies the helper out of the plugin folder to a folder of your user account.
 The copy does not change when the plugin changes. So after each update of the plugin, run the
-install script again. Your configuration file stays as it is.
+install script again, only when the helper changed. Your configuration file stays as it is.
+
+After a plugin update, run the helper's --compare (see launcher/README.md, After a plugin update): it says whether the helper must be installed again. The helper version is separate from the plugin version and changes only when helper files change.
+
+A helper installed before the helper had a version prints `{"state": "refused", "text": "bad url"}` with exit status 2 for `--version` and `--compare`, and its `--report` has no `helper=` field. This means: run the install script again, in the folder `launcher/` of the plugin (see above), with the installed path quoted, because the macOS path has a space:
+
+```
+python3 -I "$HOME/Library/Application Support/board-launcher/board_launcher.py" --compare helper/board_launcher.py   # macOS
+python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/board-launcher/board_launcher.py" --compare helper/board_launcher.py   # Windows, inside WSL
+bash helper/install-macos.sh      # macOS
+bash helper/install-windows.sh    # Windows, inside WSL
+```
+
+On Windows with WSL the install path follows `XDG_DATA_HOME` when it is set.
 
 `launcher/README.md` has the rest: the configuration, the check of the configuration, the security
 rules, the known limits, and the uninstall.

@@ -568,7 +568,7 @@ On Windows, `%NAME%` in a link is replaced by the value of that environment vari
 helper reads the link, and a value with a space adds arguments too.
 The helper refuses every call with a link that has more than one argument. An added argument comes after the
 URL, so an option is never the first argument. `--run` takes two names and an approval, and it looks
-both names up in your configuration. `--check`, `--report` and `--test-link` start nothing.
+both names up in your configuration. `--check`, `--report`, `--test-link`, `--version` and `--compare` start nothing. `--compare` reads one file that the operator names (at most 1 MiB) and only matches text in it: it never runs that file.
 
 The terminal tab runs the helper a second time, and that call reads the configuration again. To make
 sure that it runs the entry that you confirmed, the first call passes an approval as the third word
@@ -777,6 +777,27 @@ program can do the same job. This repository ships no extension.
 | Browsers | Each browser that passes the scheme to the system | Chrome and browsers that load its extensions |
 
 An extension is the route to take when you need the result on the page.
+
+## After a plugin update
+
+The installed copy of the helper does not change when the plugin changes. The helper has its own version, which is not the plugin version. It rises only when a file in `helper/` changes. Helper version that this plugin ships: 1.
+
+Run these in the folder `launcher/` of the plugin: the clone of this repository, or the plugin folder that Claude Code keeps (see "Install the launcher helper" in the main README for how to find it). The installed copy is `~/.local/share/board-launcher/board_launcher.py` on Windows with WSL (the folder follows `XDG_DATA_HOME` when it is set: `"${XDG_DATA_HOME:-$HOME/.local/share}/board-launcher/board_launcher.py"`) and `~/Library/Application Support/board-launcher/board_launcher.py` on macOS. Quote the path: the macOS path has a space.
+
+1. Compare. Windows with WSL:
+
+   ```
+   python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/board-launcher/board_launcher.py" --compare helper/board_launcher.py
+   ```
+
+   macOS:
+
+   ```
+   python3 -I "$HOME/Library/Application Support/board-launcher/board_launcher.py" --compare helper/board_launcher.py
+   ```
+
+2. `helper is current` means that you do nothing. `helper is older than the plugin ships` means: run the install script again (status 1), `bash helper/install-windows.sh` or `bash helper/install-macos.sh`. Your configuration stays. The install script prints `installed helper version N` as its last line.
+3. `--version` prints the installed version, and `--report` has the field `helper=`. A helper installed before the helper had a version knows neither option. For `--version` or `--compare` it prints `{"state": "refused", "text": "bad url"}` and ends with status 2, and its `--report` has no `helper=` field. This means: run the install script again (the commands in step 2).
 
 ## Tests
 

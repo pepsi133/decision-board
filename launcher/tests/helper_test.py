@@ -4,6 +4,7 @@ A launch runs with BOARD_LAUNCHER_DRY_RUN=1, or in this process with a start tha
 """
 import contextlib
 import errno
+import hashlib
 import importlib.util
 import io
 import json
@@ -3188,6 +3189,84 @@ class ApprovalTest(Case):
         code, reply = self.call("--run", "term", "build")
         self.assertEqual((code, reply["state"]), (1, "error"))
         self.assertEqual(reply["text"], "this call has no valid approval of an entry. A link asks the question and passes it, so click the link")
+
+
+class HelperVersionTest(unittest.TestCase):
+    """HELPER_VERSION names the helper files that the plugin ships. A change to one of them needs a new version."""
+
+    folder = Path(HELPER).parent
+    pins = folder.parent / "helper-version.txt"
+
+    def digest(self):
+        sha = hashlib.sha256()
+        for path in sorted(p for p in self.folder.iterdir() if p.is_file()):
+            sha.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+        return sha.hexdigest()
+
+    def lines(self):
+        return [line.split() for line in self.pins.read_text().splitlines() if line.strip()]
+
+    def test_a_changed_helper_file_needs_a_new_version(self):
+        pins = self.lines()
+        versions = [int(v) for v, _ in pins]
+        self.assertEqual(versions, list(range(1, len(pins) + 1)), "one line for each version, in order")
+        version, pinned = pins[-1]
+        current = module().HELPER_VERSION
+        if current == int(version) + 1:
+            self.fail("add the line '%d %s' to launcher/helper-version.txt" % (current, self.digest()))
+        self.assertEqual(int(version), current, "the last line of launcher/helper-version.txt is the version in board_launcher.py")
+        self.assertEqual(pinned, self.digest(),
+                         "a file in launcher/helper/ changed. Do this in order: 1. raise HELPER_VERSION in board_launcher.py; 2. run this test again; 3. add the line it prints to launcher/helper-version.txt")
+
+    def test_the_version_and_the_compare_option(self):
+        out = subprocess.run([sys.executable, "-I", HELPER, "--version"], capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stdout), (0, "board-launcher helper %d\n" % module().HELPER_VERSION))
+        version = module().HELPER_VERSION
+        with tempfile.TemporaryDirectory() as tmp:
+            for shipped, code, words in ((version, 0, "helper is current"), (version + 1, 1, "helper is older than the plugin ships"), (version - 1, 0, "is newer")):
+                path = Path(tmp) / "shipped.py"
+                path.write_text("HELPER_VERSION = %d\n" % shipped)
+                with self.subTest(shipped=shipped):
+                    out = subprocess.run([sys.executable, "-I", HELPER, "--compare", str(path)], capture_output=True, text=True)
+                    self.assertEqual(out.returncode, code)
+                    self.assertIn(words, out.stdout)
+            path.write_text("print(1)\n")
+            out = subprocess.run([sys.executable, "-I", HELPER, "--compare", str(path)], capture_output=True, text=True)
+            self.assertEqual(out.returncode, 1)
+            self.assertIn("is not a board_launcher.py", out.stdout)
+
+    def test_a_version_line_that_is_too_long_or_has_a_carriage_return(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shipped.py"
+            for data, code, words in ((b"HELPER_VERSION = " + b"9" * 5000 + b"\n", 1, "is not a board_launcher.py"),
+                                      (b"HELPER_VERSION = 1234567890\n", 1, "is not a board_launcher.py"),
+                                      (b"HELPER_VERSION = %d\r\n" % module().HELPER_VERSION, 0, "helper is current"),
+                                      (b"HELPER_VERSION = 1\nHELPER_VERSION = 1\n", 1, "is not a board_launcher.py"),
+                                      (b"", 1, "is not a board_launcher.py")):
+                path.write_bytes(data)
+                with self.subTest(data=data[:30]):
+                    out = subprocess.run([sys.executable, "-I", HELPER, "--compare", str(path)], capture_output=True, text=True)
+                    self.assertEqual(out.returncode, code)
+                    self.assertIn(words, out.stdout)
+                    self.assertNotIn("Traceback", out.stdout + out.stderr)
+
+    def test_the_readme_names_the_shipped_version(self):
+        text = (self.folder.parent / "README.md").read_text()
+        self.assertIn("Helper version that this plugin ships: %d." % module().HELPER_VERSION, text,
+                      "launcher/README.md, 'After a plugin update', must say 'Helper version that this plugin ships: N.' with the number of HELPER_VERSION")
+
+
+class VersionArgumentFormsTest(Case):
+    """--version and --compare are exact forms. Any other call that contains them is a URL call and is refused."""
+
+    def test_other_forms_are_refused_and_start_nothing(self):
+        self.write({"term": {"home": {"cwd": "~"}}})
+        for args in (("--version", "extra"), ("--compare",), ("--compare", "a", "b"), ("board-launcher://term/--compare",),
+                     ("board-launcher://term/home/--compare",), ("--version", "--compare", "x")):
+            with self.subTest(args=args):
+                code, reply = self.call(*args)
+                self.assertEqual((code, reply["state"], reply["text"]), (2, "refused", "bad url"))
+                self.assertNotIn("argv", reply)
 
 
 class ScriptTest(unittest.TestCase):

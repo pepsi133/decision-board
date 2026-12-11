@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Registers the board-launcher:// scheme for the current Windows user. Run it inside WSL.
+# The last line it prints is "installed helper version N", read from the installed copy.
 # It writes one registry key under HKCU, copies the helper to your home folder and, if you
 # have none, creates a configuration file from the example. It needs no administrator rights.
 #   bash install-windows.sh [--dry-run]     --dry-run prints the changes and makes none
@@ -130,6 +131,9 @@ elif [ -z "$link" ]; then
 else
   echo "Test without a browser: (cd /mnt/c && cmd.exe /c start \"\" \"$link\")"
 fi
+# The last line names the version of the copy that is installed now.
+installed="$(/usr/bin/env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" --version)" || fail "cannot read the version of the installed helper"
+echo "installed helper version ${installed##* }"
 if [ "$broken" = 1 ]; then
   echo "install-windows: the helper is installed, but the check found a broken configuration or a file that is not safe. A line above names it. Correct it, then run: $python -I $dest/board_launcher.py --check" >&2
   exit 1

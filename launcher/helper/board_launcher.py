@@ -15,6 +15,9 @@ two names, and each name matches [a-z0-9][a-z0-9-]{0,63}.
                                              Status 1 for a broken configuration or an unsafe file, else 0
   board_launcher.py --report                 print one line about this installation
   board_launcher.py --test-link              print one link for a name that the configuration has
+  board_launcher.py --version                print the version of this installed helper
+  board_launcher.py --compare <file>         compare this helper with board_launcher.py of the plugin, which is
+                                             only read. Status 1 when this helper is older, else 0
 
 Standard library only. Python 3.8 or later.
 
@@ -38,6 +41,10 @@ import sys
 import time
 from pathlib import Path
 
+# The version of the helper, not of the plugin. Raise it by one when a file in launcher/helper/ changes,
+# and add its line to launcher/helper-version.txt. A test holds both to the files.
+HELPER_VERSION = 1
+HELPER_VERSION_RE = re.compile(rb"^HELPER_VERSION = ([0-9]{1,9})\r?$", re.M)
 TAB_ACTIONS = ("term", "tmux", "ssh", "agent")
 ACTIONS = TAB_ACTIONS + ("ide",)
 # A name starts with a letter or a digit, so that no program reads it as an option.
@@ -1489,9 +1496,31 @@ def report():
             "found" if os.path.isdir(str(Path.home() / "Applications" / "Board Launcher.app")) else "missing")
     else:
         system, program = sys.platform, "-"
-    return "board-launcher report: os=%s python=%d.%d %s tmux=%s terminal=%s config=%s folders=%s programs=%s last=[%s]" % (
-        system, sys.version_info[0], sys.version_info[1], program,
+    return "board-launcher report: os=%s python=%d.%d helper=%d %s tmux=%s terminal=%s config=%s folders=%s programs=%s last=[%s]" % (
+        system, sys.version_info[0], sys.version_info[1], HELPER_VERSION, program,
         "found" if shutil.which("tmux") else "absent", terminal, config, folders, programs, last_line())
+
+
+def compare(path):
+    """Says if this helper is as new as the board_launcher.py that the plugin ships. It only reads that file."""
+    try:
+        with open(path, "rb") as handle:
+            found = HELPER_VERSION_RE.findall(handle.read(1 << 20))
+    except OSError as why:
+        print("cannot read %s: %s" % (plain(path, 200), plain(why.strerror or why, 100)))
+        return 1
+    if len(found) != 1:
+        print("%s is not a board_launcher.py of this plugin" % plain(path, 200))
+        return 1
+    shipped = int(found[0])
+    if shipped > HELPER_VERSION:
+        print("helper is older than the plugin ships (installed %d, shipped %d): run the install script of the plugin again" % (HELPER_VERSION, shipped))
+        return 1
+    if shipped < HELPER_VERSION:
+        print("installed helper %d is newer than the file given (%d)" % (HELPER_VERSION, shipped))
+        return 0
+    print("helper is current (version %d)" % HELPER_VERSION)
+    return 0
 
 
 def answer(state, message, **more):
@@ -1505,6 +1534,11 @@ def main(args):
     try:
         if args[:1] == ["--check"]:
             return check()
+        if args == ["--version"]:
+            print("board-launcher helper %d" % HELPER_VERSION)
+            return 0
+        if len(args) == 2 and args[0] == "--compare":
+            return compare(args[1])
         if args[:1] == ["--report"]:
             print(report())
             return 0

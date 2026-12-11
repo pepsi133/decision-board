@@ -9,7 +9,7 @@
 # board-launcher://term/home. The helper asks first, as it does for every entry: click OK, and an
 # iTerm tab in your home folder opens. tmux is not necessary. When a configuration was there before, the script opens no link, because the
 # link can start a command of that configuration. It prints the command for the test.
-# The script prints one report line.
+# The script prints one report line. Its last line is "installed helper version N", read from the installed copy.
 # The report line and the lines after it name each entry with a missing folder or an absent program.
 set -euo pipefail
 
@@ -126,6 +126,9 @@ echo "Your configuration allows these entries. Read what each entry runs:"
 # It ends with status 1 for a broken configuration or a file that is not safe.
 broken=0
 /usr/bin/env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" --check || broken=1
+# The last line names the version of the copy that is installed now.
+installed="$(/usr/bin/env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" --version)" || fail "cannot read the version of the installed helper"
+echo "installed helper version ${installed##* }"
 if [ "$broken" = 1 ]; then
   echo "install-macos: the helper is installed, but the check found a broken configuration or a file that is not safe. A line above names it. Correct it, then run: $python -I \"$dest/board_launcher.py\" --check" >&2
   exit 1
