@@ -5,20 +5,22 @@ const { pageFile, load, ok } = require("./_page.js");
 const P = load();
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
-ok("wakePlan: defaults per mode (poll 300 and 24, both 900 and 32); an unknown mode is comment; out-of-range values keep defaults", () => {
-  assert.deepEqual(plain(P.wakePlan({ mode: "poll" })), { mode: "poll", comment: false, poll: true, poll_seconds: 300, poll_limit: 24 });
-  assert.deepEqual(plain(P.wakePlan({ mode: "both" })), { mode: "both", comment: true, poll: true, poll_seconds: 900, poll_limit: 32 });
-  assert.deepEqual(plain(P.wakePlan({ mode: "comment", poll_seconds: 120 })), { mode: "comment", comment: true, poll: false, poll_seconds: 0, poll_limit: 0 });
-  assert.deepEqual(plain(P.wakePlan({ mode: "off" })), { mode: "off", comment: false, poll: false, poll_seconds: 0, poll_limit: 0 });
-  assert.equal(P.wakePlan({ mode: "sometimes" }).mode, "comment");
-  assert.equal(P.wakePlan(undefined).mode, "comment");
-  assert.equal(P.wakePlan([]).mode, "comment");
-  assert.deepEqual([P.wakePlan({ mode: "poll", poll_seconds: 30, poll_limit: 0 }).poll_seconds, P.wakePlan({ mode: "poll", poll_seconds: 30, poll_limit: 0 }).poll_limit], [300, 24]);
+ok("wakePlan: the default is off; a poll mode has no default interval or run time and is no poll without both; an unknown mode is off", () => {
+  const p = (o) => plain(P.wakePlan(o));
+  assert.deepEqual(p({ mode: "poll", poll_seconds: 300, poll_limit: 24 }), { mode: "poll", comment: false, poll: true, poll_seconds: 300, poll_limit: 24 });
+  assert.deepEqual(p({ mode: "both", poll_seconds: 900, poll_limit: 32 }), { mode: "both", comment: true, poll: true, poll_seconds: 900, poll_limit: 32 });
+  assert.deepEqual(p({ mode: "comment", poll_seconds: 120 }), { mode: "comment", comment: true, poll: false, poll_seconds: 0, poll_limit: 0 });
+  assert.deepEqual(p({ mode: "off" }), { mode: "off", comment: false, poll: false, poll_seconds: 0, poll_limit: 0 });
+  for (const bad of [{ mode: "sometimes" }, undefined, [], {}]) assert.equal(P.wakePlan(bad).mode, "off");
+  // No hidden default: a poll without both values is off, a both without them is a comment alone.
+  for (const o of [{ mode: "poll" }, { mode: "poll", poll_seconds: 30, poll_limit: 5 }, { mode: "poll", poll_seconds: 300, poll_limit: 0 }, { mode: "poll", poll_seconds: 90.5, poll_limit: 3 }, { mode: "poll", poll_seconds: 300 }]) assert.deepEqual(p(o), { mode: "off", comment: false, poll: false, poll_seconds: 0, poll_limit: 0 }, JSON.stringify(o));
+  for (const o of [{ mode: "both" }, { mode: "both", poll_seconds: 600 }, { mode: "both", poll_limit: 6 }]) assert.deepEqual(p(o), { mode: "comment", comment: true, poll: false, poll_seconds: 0, poll_limit: 0 }, JSON.stringify(o));
   assert.deepEqual([P.wakePlan({ mode: "both", poll_seconds: 600, poll_limit: 6 }).poll_seconds, P.wakePlan({ mode: "both", poll_seconds: 600, poll_limit: 6 }).poll_limit], [600, 6]);
-  assert.equal(P.wakePlan({ mode: "poll", poll_seconds: 90.5 }).poll_seconds, 300);
   P.applyConfig({ tz: "UTC" });
-  assert.equal(P.cfg.wake.mode, "comment");
+  assert.equal(P.cfg.wake.mode, "off");
   P.applyConfig({ tz: "UTC", wake: { mode: "poll", poll_limit: 3 } });
+  assert.deepEqual([P.cfg.wake.mode, P.cfg.wake.poll_seconds, P.cfg.wake.poll_limit], ["off", 0, 0]);
+  P.applyConfig({ tz: "UTC", wake: { mode: "poll", poll_seconds: 300, poll_limit: 3 } });
   assert.deepEqual([P.cfg.wake.mode, P.cfg.wake.poll_seconds, P.cfg.wake.poll_limit], ["poll", 300, 3]);
 });
 ok("coerce status: next drops non-strings; watch absent stays absent", () => {
@@ -81,7 +83,7 @@ ok("statusView: an unreadable updated is no status; a stamp 10 minutes ahead is 
   assert.equal(P.statusView(st({ updated: at(-4) }), NOW, f1).stale, false);
 });
 ok("statusView: a watcher window with an empty updated is Idle with no age and shows the window; with updated as before; nothing is no status; a task text without updated is Idle; an until not in the stamp form is no window", () => {
-  P.applyConfig({ tz: "UTC", wake: { mode: "poll" } });
+  P.applyConfig({ tz: "UTC", wake: { mode: "poll", poll_seconds: 300, poll_limit: 24 } });
   const empty = (watch) => P.coerce("status", Object.assign({ now: "", next: [], waiting: "", updated: "" }, watch ? { watch } : {}));
   const run = { started: at(10), until: at(-60) }, ended = { started: at(200), until: at(80) };
   for (const [w, part] of [[run, ", watcher planned until T(" + at(-60) + ")"], [ended, ", watcher window ended T(" + at(80) + ")"]]) {
@@ -172,19 +174,19 @@ ok("durText: seconds, minutes, hours", () => {
   assert.deepEqual([90, 300, 900, 7200].map(P.durText), ["90 s", "5 min", "15 min", "2 h"]);
 });
 ok("wakeLine: off, comment, poll and both; watcher planned until, window ended, none started", () => {
-  const plan = (mode, x) => P.wakePlan(Object.assign({ mode }, x));
+  const plan = (mode, x) => P.wakePlan(Object.assign({ mode, poll_seconds: mode === "poll" ? 300 : 900, poll_limit: mode === "poll" ? 24 : 32 }, x));
   assert.equal(P.wakeLine(plan("off"), null, NOW, f1), "Wake: off. Tell the agent to read the board.");
   assert.equal(P.wakeLine(plan("comment"), { started: at(10), until: at(-60) }, NOW, f1), "Wake: a comment on Send");
   assert.equal(P.wakeLine(plan("poll"), null, NOW, f1), "Wake: poll every 5 min, no watcher started");
   assert.equal(P.wakeLine(plan("poll"), { started: at(10), until: at(-60) }, NOW, f1), "Wake: poll every 5 min, watcher planned until T(" + at(-60) + ")");
   assert.equal(P.wakeLine(plan("both"), { started: at(600), until: at(60) }, NOW, f1), "Wake: a comment on Send, and a poll every 15 min, watcher window ended T(" + at(60) + ")");
   assert.equal(P.wakeLine(plan("both"), { started: "", until: "" }, NOW, f1), "Wake: a comment on Send, and a poll every 15 min, no watcher started");
-  P.applyConfig({ tz: "UTC", wake: { mode: "poll" } });
+  P.applyConfig({ tz: "UTC", wake: { mode: "poll", poll_seconds: 300, poll_limit: 24 } });
   assert.equal(P.statusView(st({ watch: { started: at(10), until: at(-60) } }), NOW, f1).wake, "Wake: poll every 5 min, watcher planned until T(" + at(-60) + ")");
   assert.equal(P.statusView(null, NOW, f1).wake, "Wake: poll every 5 min, no watcher started");
 });
 ok("wakeNotice: each mode and outcome gives its line, no_capability included; WAKE_TEXT carries no batch id or card id", () => {
-  const plan = (mode) => P.wakePlan({ mode });
+  const plan = (mode) => P.wakePlan({ mode, poll_seconds: mode === "poll" ? 300 : 900, poll_limit: mode === "poll" ? 24 : 32 });
   for (const o of ["sent", "none", "no_capability"]) {
     assert.equal(P.wakeNotice(plan("off"), o), "Sent. Tell the agent to read the board.");
     assert.equal(P.wakeNotice(plan("poll"), o), "Sent. The watcher picks it up within 5 min.");
@@ -193,10 +195,10 @@ ok("wakeNotice: each mode and outcome gives its line, no_capability included; WA
   assert.equal(P.wakeNotice(both, "no_capability"), "Sent. This page cannot post comments: ask the agent to republish it. The poll every 15 min picks it up.");
   assert.equal(P.wakeNotice(com, "no_capability"), "Sent. This page cannot post comments: ask the agent to republish it, and to read the board.");
   for (const p of [both, com]) {
-    assert.equal(P.wakeNotice(p, "sent"), "Sent, and the agent was woken by a comment.");
-    assert.equal(P.wakeNotice(p, "sent_unsaved"), "Sent, and the agent was woken. The thread was not saved, so the next wake starts a new one.");
-    assert.equal(P.wakeNotice(p, "sent_time_unsaved"), "Sent, and the agent was woken. The wake time was not saved.");
-    assert.equal(P.wakeNotice(p, "mark_sent"), "Sent, but some answers were not marked sent. The agent was woken.");
+    assert.equal(P.wakeNotice(p, "sent"), "Sent. A comment was posted; it wakes a session that listens for comments.");
+    assert.equal(P.wakeNotice(p, "sent_unsaved"), "Sent. A comment was posted; it wakes a session that listens for comments. The thread was not saved, so the next wake starts a new one.");
+    assert.equal(P.wakeNotice(p, "sent_time_unsaved"), "Sent. A comment was posted; it wakes a session that listens for comments. The wake time was not saved.");
+    assert.equal(P.wakeNotice(p, "mark_sent"), "Sent, but some answers were not marked sent. A comment was posted; it wakes a session that listens for comments.");
     assert.equal(P.wakeNotice(p, "gesture"), "Sent. The wake comment did not go out. Click outside the board, wait a few seconds, then tap Wake the agent.");
     assert.equal(P.wakeNotice(p, "gesture", true), "The wake comment did not go out. Click outside the board, wait a few seconds, then tap Wake the agent again.");
     assert.equal(P.wakeNotice(p, "consent_required", true), "Allow comments from this page, then tap Wake the agent.");
@@ -208,7 +210,7 @@ ok("wakeNotice: each mode and outcome gives its line, no_capability included; WA
     assert.equal(P.wakeNotice(both, o), "Sent. No agent session takes comments here; the poll every 15 min picks it up.");
     assert.equal(P.wakeNotice(com, o), "Sent. No agent session takes comments here; tell the agent to read the board.");
   }
-  assert.equal(P.WAKE_TEXT, "Read the decision board: answers were sent.");
+  assert.equal(P.WAKE_TEXT, "Board bell for the terminal session that owns this board. Nothing to do here: do not reply, do not read or change the board.");
   assert.ok(!/\bb\d{8}T|card|batch/i.test(P.WAKE_TEXT));
 });
 ok("the dot clears on Mark all seen and on an answer or a control of that card", () => {
@@ -239,7 +241,7 @@ ok("wakeOwed: a sent batch not older than the last wake, or any sent batch when 
   assert.equal(P.wakeOwed([b(d1, "sent")], "never"), true, "an unreadable wake time is no wake");
 });
 ok("wakeOwedText: the one line of the bar names the remedy of the outcome, with the words of wakeNotice", () => {
-  const c = P.wakePlan({ mode: "comment" }), both = P.wakePlan({ mode: "both" }), H = "Saved. The agent does not know yet";
+  const c = P.wakePlan({ mode: "comment" }), both = P.wakePlan({ mode: "both", poll_seconds: 900, poll_limit: 32 }), H = "Saved. The agent does not know yet";
   const lines = {
     "": H + ": tap Wake the agent.",
     gesture: H + ": click outside the board, wait a few seconds, then tap Wake the agent.",

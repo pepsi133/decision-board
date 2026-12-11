@@ -718,7 +718,7 @@ ok("the marker of an unsaved batches read makes the script refuse with its line;
   assert.equal(sh("waiting", "--dump", b.dump).code, 0);
   assert.equal(sh("read", "--dump", b.dump, "--dumped", "--state", st).code, 0);
 });
-ok("a dump saved by hand with no batches folder is read as none, hook on or off, and the script has no hidden batches-required step", () => {
+ok("a dump with no batches folder: waiting reads none; read refuses without the proof of an empty read and takes --none batches, hook on or off", () => {
   const was = process.cwd();
   try {
     for (const hk of [true, false]) {
@@ -726,7 +726,9 @@ ok("a dump saved by hand with no batches folder is read as none, hook on or off,
       process.chdir(b.d);
       fs.mkdirSync(path.join(b.dump, "cards"), { recursive: true });
       assert.deepEqual(sh("waiting", "--dump", path.join(".board", "dump")).lines, ["none"]);
-      assert.match(sh("read", "--dump", path.join(".board", "dump"), "--dumped", "--state", path.join(b.dir, "state.json")).lines.join("\n"), /no batches waiting/);
+      const rd = (...x) => sh("read", "--dump", path.join(".board", "dump"), "--dumped", "--state", path.join(b.dir, "state.json"), ...x);
+      assert.equal(rd().code, 1);
+      assert.match(rd("--none", "batches").lines.join("\n"), /no batches waiting/);
     }
   } finally { process.chdir(was); }
   assert.doesNotMatch(fs.readFileSync(path.join(path.dirname(HOOK), "..", "skills", "decision-board", "scripts", "board.mjs"), "utf8"), /Read again what the line names, as the line says/);

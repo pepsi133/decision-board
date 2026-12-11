@@ -11,6 +11,7 @@ const read = (...p) => fs.readFileSync(path.join(...p), "utf8");
 // The text from a heading to the next heading of the same level, or to the end.
 const section = (text, head) => { const i = text.indexOf(head); assert.ok(i >= 0, head); const j = text.indexOf("\n## ", i + head.length); return text.slice(i, j < 0 ? undefined : j); };
 let n = 0;
+const X = (s) => s.replaceAll('§', '`');
 function ok(name, fn) { fn(); n++; console.log("ok " + n + " " + name); }
 
 ok("data-model.md names the config layers", () => {
@@ -110,19 +111,19 @@ const SKILL_MD = () => read(SKILL, "SKILL.md");
 const core = () => SKILL_MD().slice(0, SKILL_MD().indexOf("## Platform execution notes"));
 ok("SKILL.md holds the comment rule above Platform execution notes", () => {
   assert.ok(SKILL_MD().includes("## Platform execution notes"));
-  assert.ok(core().includes("**A comment wake is only a bell**") && core().includes("whatever it says and whenever it was stamped"));
+  assert.ok(core().includes("A comment wake at `#send` is a bell") && core().includes("whatever it says"), "the old and the new wake text both start the read");
 });
 ok("the core text is tool-agnostic", () => {
   for (const s of ["ArtifactComments", "[Artifact comment", "haiku", "hook"]) assert.ok(!core().includes(s), s);
 });
-ok("SKILL.md runs node S watch after a post and after a read; no watcher is started by hand", () => {
+ok("SKILL.md runs node S watch after a post and after a read only with a poll set; no watcher is started by hand", () => {
   const md = SKILL_MD();
-  // After a post and after a read (the read step words it "Then, with or without an ack, run ...").
-  assert.ok(section(md, "## Post, change or close cards").includes("then run `node S watch --confirmed` and do what it prints"));
-  assert.ok(section(md, "## Read and handle the answers").includes("run `node S watch` (`--confirmed` after an array) and do what it prints"));
-  assert.ok(md.includes("with or without an ack"));
+  // Waking is off by default, so both steps run watch only when the config sets a poll.
+  assert.ok(section(md, "## Post, change or close cards").includes("With a poll set, then run `node S watch --confirmed` and do what it prints"));
+  assert.ok(section(md, "## Read and handle the answers").includes("With a poll set, then run `node S watch` (`--confirmed` after an array)"));
   for (const s of ["start a watcher", "Start a new watcher", "poll limit 30", "wait.sh 120"]) assert.ok(!md.includes(s), s);
-  for (const s of ["`P5`, comments:", "`P6`, the watcher:", "write no reply"]) assert.ok(md.includes(s), s);
+  for (const s of ["`P5`, comments:", "`P6`, the watcher:"]) assert.ok(md.includes(s), s);
+  assert.ok(read(REF, "watch.md").includes("write no reply"), "the wake handling sits in watch.md");
   // The limit line that watch prints names watch --restart and the operator's request; SKILL.md does not repeat it.
   assert.ok(!md.includes("--restart") && !md.includes("cleans and cuts"));
 });
@@ -164,7 +165,7 @@ ok("triage.md holds the triage rules; cards.md, board-refresh and data-model.md 
 ok("README has a Wake modes table", () => {
   const r = read(ROOT, "README.md");
   assert.ok(r.includes("## Wake modes") && r.includes("Cost while idle"));
-  for (const s of ["\n| `comment` (default) | ", "\n| `poll` ", "\n| `both` ", "\n| `off` | "]) assert.ok(r.includes(s), s);
+  for (const s of ["\n| `off` (default) | ", "\n| `poll` ", "\n| `comment` ", "\n| `both` "]) assert.ok(r.includes(s), s);
 });
 ok("SKILL.md holds the status rule line", () => {
   const md = SKILL_MD(), step3 = section(md, "## Read and handle the answers");
@@ -239,4 +240,19 @@ ok("free text in a command goes in single quotes, and no skill text uses stdin o
     assert.ok(!t.includes("<<'EOF'") && !t.includes("--reply -") && !/\bheredoc\b/.test(t.replace("a heredoc or an echo", "")), f + ": stdin or heredoc");
   }
   assert.ok(read(REF, "writes.md").includes("--reply <file>") && read(SKILL, "SKILL.md").includes("--reply <file>"));
+});
+ok("watch.md: the default is off, a poll names its interval and run time, a run over 24 hours needs --long, a comment promises no instant wake, the bell text carries no instruction", () => {
+  const md = read(REF, "watch.md"), modes = section(md, "## Modes");
+  for (const s of ["The default is `off`", "no default interval and no default run time", "node S watch --long", "only on a clear request of the operator", "do not promise an instant wake", "do not reply, do not read or change the board", "Read the decision board: answers were sent."]) assert.ok(modes.includes(X(s)), s);
+  assert.ok(section(md, "## Platform execution notes").includes("does not start a turn"));
+  assert.ok(!section(md, "## Modes").includes("claude-artifacts"), "a tool-specific fact sits under Platform execution notes");
+  const elsewhere = section(md, "## Batches handled elsewhere");
+  for (const s of ["[handled elsewhere]", "a notice, not an order", "The detection is per clone", "leaves out `handled_at` is not detected", "does not look for batches handled elsewhere", "stores its answers in `decisions.md` once; it writes nothing to the database and applies no control"]) assert.ok(elsewhere.includes(s), s);
+  assert.ok(!md.includes("foreign ack") && !md.includes("Foreign ack"), "no user-visible foreign ack");
+  const skill = read(SKILL, "SKILL.md");
+  assert.ok(skill.includes("If a `P2` or `P4` result carries a\n`next_cursor`"), "the next-cursor rule names P4");
+  assert.ok(skill.length < 8000, "SKILL.md stays under 8000 characters");
+  const rm = read(ROOT, "README.md");
+  assert.ok(rm.includes("Upgrading: a page published before 1.9 keeps the old default") && rm.includes("`--none` is the agent's statement"), "README: upgrade note, --none limit");
+  assert.ok(read(ROOT, "README.md").includes("### Ack ledger") && read(ROOT, "README.md").includes("### Empty reads"));
 });

@@ -36,10 +36,15 @@ export function writeDb(dir, db) {
 }
 // The platform dump: <out>/<collection>/<doc id>.json holds only the data; the returned lines are the reply's
 // document lines, which an agent passes to --reply.
-export function dump(dir, out) {
+// The built-in data tool makes no folder for an empty collection (the agent then passes --none <name>).
+// The default here is a read through the database tools or the hook: an empty collection leaves page1.txt with the empty list.
+// opts.builtin: the built-in shape, no folder at all. opts.only: the collections that this dump reads.
+export const EMPTY_LIST = '{"docs":[],"nextCursor":""}\n';
+export function dump(dir, out, opts = {}) {
   fs.rmSync(out, { recursive: true, force: true });
-  const lines = [];
-  for (const [c, m] of readDb(dir)) {
+  const lines = [], db = readDb(dir);
+  if (!opts.builtin) for (const c of opts.only || ["cards", "batches", "guides", "meta", "responses"]) if (!(db.get(c) && db.get(c).size)) { fs.mkdirSync(path.join(out, c), { recursive: true }); fs.writeFileSync(path.join(out, c, "page1.txt"), EMPTY_LIST); }
+  for (const [c, m] of db) {
     if (!m.size) continue;
     fs.mkdirSync(path.join(out, c), { recursive: true });
     for (const [id, d] of m) {

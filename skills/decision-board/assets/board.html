@@ -669,7 +669,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     controls: { assign: false, snooze: false, dismiss: false, close: false, done: false, tags: false },
     people: [],
     status: { stale_minutes: 30, guide: false },
-    wake: { mode: "comment" }
+    wake: { mode: "off" }
   };
   // A config list: at most SCHEMA.max.list entries. A list of {id, label}: drop entries without a text id and later duplicates.
   function cfgList(a) { return Array.isArray(a) ? a.slice(0, SCHEMA.max.list) : []; }
@@ -690,9 +690,12 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   function intIn(v, lo, hi, def) { return Number.isInteger(v) && v >= lo && v <= hi ? v : def; }
   function wakePlan(raw) {
     var w = isObj(raw) ? raw : {}, mode = SCHEMA.wakeModes.indexOf(w.mode) >= 0 ? w.mode : DEFAULTS.wake.mode;
-    var poll = mode === "poll" || mode === "both", d = mode === "poll" ? [300, 24] : [900, 32];
+    // A poll has no default interval and no default run time: a poll mode without both values is not a poll (the script's check names the problem).
+    var secs = intIn(w.poll_seconds, 60, 86400, 0), lim = intIn(w.poll_limit, 1, 1000, 0);
+    if ((mode === "poll" || mode === "both") && !(secs && lim)) mode = mode === "both" ? "comment" : "off";
+    var poll = mode === "poll" || mode === "both";
     return { mode: mode, comment: mode === "comment" || mode === "both", poll: poll,
-      poll_seconds: poll ? intIn(w.poll_seconds, 60, 86400, d[0]) : 0, poll_limit: poll ? intIn(w.poll_limit, 1, 1000, d[1]) : 0 };
+      poll_seconds: poll ? secs : 0, poll_limit: poll ? lim : 0 };
   }
   function normConfig(raw) {
     var c = isObj(raw) ? raw : {};
@@ -1380,10 +1383,10 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       : "Sent. This page cannot post comments: ask the agent to republish it, and to read the board.";
     if (outcome === "not_ready") return "Not ready yet. Try again in a moment.";
     if (outcome === "not_ready_sent") return "Sent. " + REMEDY.notReady;
-    if (outcome === "sent") return "Sent, and the agent was woken by a comment.";
-    if (outcome === "sent_time_unsaved") return "Sent, and the agent was woken. The wake time was not saved.";
-    if (outcome === "sent_unsaved") return "Sent, and the agent was woken. The thread was not saved, so the next wake starts a new one.";
-    if (outcome === "mark_sent") return "Sent, but some answers were not marked sent. The agent was woken.";
+    if (outcome === "sent") return "Sent. A comment was posted; it wakes a session that listens for comments.";
+    if (outcome === "sent_time_unsaved") return "Sent. A comment was posted; it wakes a session that listens for comments. The wake time was not saved.";
+    if (outcome === "sent_unsaved") return "Sent. A comment was posted; it wakes a session that listens for comments. The thread was not saved, so the next wake starts a new one.";
+    if (outcome === "mark_sent") return "Sent, but some answers were not marked sent. A comment was posted; it wakes a session that listens for comments.";
     // gesture: the platform refused a comment that came too soon after the last key or click inside the page.
     if (outcome === "gesture") return (press ? "" : "Sent. ") + "The wake comment did not go out. " + capFirst(REMEDY.gesture) + (press ? " again." : ".");
     if (outcome === "consent_required") return (press ? "" : "Sent. ") + capFirst(REMEDY.consent) + ".";
@@ -1412,7 +1415,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     return list.some(function (b) { var made = stampMs(b.created); return b.status === "sent" && made !== -Infinity && made >= at; });
   }
   // The text of the wake comment: never an answer, a batch id or a card.
-  var WAKE_TEXT = "Read the decision board: answers were sent.";
+  var WAKE_TEXT = "Board bell for the terminal session that owns this board. Nothing to do here: do not reply, do not read or change the board.";
 
   // ---- visibility
   function stateOf(it) {

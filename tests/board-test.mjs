@@ -66,6 +66,9 @@ const tildeOf = (f) => (f.startsWith(os.homedir() + path.sep) ? "~/" + f.slice(o
 const putDoc = (b, c, id, data, version = 1) => { fs.mkdirSync(path.join(b.db, c), { recursive: true }); fs.writeFileSync(path.join(b.db, c, id.replace(/:/g, "%3A") + ".json"), JSON.stringify({ version, data })); };
 const batch = (id, created, answers, x) => Object.assign({ id, created, itemIds: Object.keys(answers), noteIds: [], answers, notes: {}, status: "sent" }, x || {});
 const BB = "b20260103T000000+0000-bbbb";
+// The reply of the built-in data tool for a collection with no document: it makes no folder.
+// --none names the collection; the script matches no reply text.
+const NONE = (c) => c;
 // The page pure part, for its defaults (a test never names the default zone).
 const P = createRequire(import.meta.url)("./_page.js").load();
 process.env.BOARD_TEST = "1"; // BOARD_NOW counts only with this
@@ -369,7 +372,7 @@ ok("two sessions of one agent: adopt adds the other's cards, keeps the newer cop
   assert.deepEqual(ad3.lines, ["cards: took the board's newer copy of from-a", "cards: the board holds this state's cards, version 6", "no writes"]);
   process.env.BOARD_NOW = "2026-02-01T12:00:00Z";
 });
-ok("adopt: a create onto an existing document takes the board's version; a missing dump folder is an empty collection", () => {
+ok("adopt: a create onto an existing document takes the board's version; a missing dump folder is an empty collection only with its proof", () => {
   const b = fresh();
   setState(b, (st) => { delete st.next.cards; });
   const r = cmd(b, "close", "disk-size");
@@ -377,21 +380,50 @@ ok("adopt: a create onto an existing document takes the board's version; a missi
   assert.throws(() => apply(b, r), /cards\/main exists, if_version is required/);
   assert.equal(apply(b, ok2(b, "adopt"))[0].if_version, 3);
   assert.equal(state(b).next.cards, 4);
-  const empty = fresh(), ad = cmd(empty, "adopt", "--dump", path.join(empty.dir, "no-such-dump"), "--dumped");
+  const empty = fresh(), nodump = path.join(empty.dir, "no-such-dump");
+  assert.equal(cmd(empty, "adopt", "--dump", nodump, "--dumped").code, 1, "no folder and no proof: refused");
+  const ad = cmd(empty, "adopt", "--dump", nodump, "--dumped", "--none", NONE("cards"));
   assert.deepEqual(ad.lines.slice(0, 1), ["cards: write again, pinned to a create"]);
   assert.equal(writesOf(ad.lines)[0][0].if_version, undefined);
 });
-ok("a dump folder that was never created (empty result) reads as no batches waiting and adopt still creates", () => {
-  // The built-in data tool creates no folder for an empty result, so the dump folder is not created here either.
+ok("an empty read leaves no folder: read and adopt refuse without the proof, say what to pass and when, and take --none <collection> as the agent's statement", () => {
   const b = fresh(), none = path.join(b.dir, "never-created");
   assert.equal(fs.existsSync(none), false);
   const rd = cmd(b, "read", "--dump", none, "--dumped");
-  assert.equal(rd.code, 0);
-  assert.equal(rd.text, "no batches waiting");
+  assert.equal(rd.code, 1);
+    assert.ok(rd.text.includes("batches: nothing is saved for it. If the read ran and returned no documents, run the command again with --none batches. If the read did not run or was not saved, read again (P4)"), rd.text);
+  assert.ok(rd.text.includes("--none is your statement that the read ran and matched nothing: the script cannot check it"), rd.text);
+  assert.ok(!rd.text.includes("No documents matched"), "the refusal names no tool reply: " + rd.text);
+  const ok1 = cmd(b, "read", "--dump", none, "--dumped", "--none", NONE("batches"));
+  assert.equal(ok1.code, 0, ok1.text);
+  assert.equal(ok1.text, "no batches waiting");
   const ad = cmd(b, "adopt", "cards", "--dump", none, "--dumped");
-  assert.equal(ad.code, 0);
-  assert.deepEqual(ad.lines.slice(0, 1), ["cards: write again, pinned to a create"]);
-  assert.equal(writesOf(ad.lines)[0][0].if_version, undefined);
+  assert.equal(ad.code, 1);
+  assert.ok(ad.text.includes("cards: nothing is saved for it") && ad.text.includes("--none cards"), ad.text);
+  const ad2 = cmd(b, "adopt", "cards", "--dump", none, "--dumped", "--none", NONE("cards"));
+  assert.equal(ad2.code, 0, ad2.text);
+  assert.deepEqual(ad2.lines.slice(0, 1), ["cards: write again, pinned to a create"]);
+  assert.equal(writesOf(ad2.lines)[0][0].if_version, undefined);
+});
+ok("--none: only the name of a collection that the command needs and that has no saved documents; the tool's reply line, any other name or a surplus is refused", () => {
+  const b = fresh(), none = path.join(b.dir, "never-created"), rd = (...x) => cmd(b, "read", "--dump", none, "--dumped", ...x);
+  for (const bad of ["", "no", "Batches", "batches.", 'No documents matched in collection "batches".', "No documents matched in collection batches.", "batches now", "cards", "Listed documents:"]) {
+    const r = rd("--none", bad);
+    assert.equal(r.code, 1, bad);
+    assert.ok(/--none .* is not a collection that this command needs/.test(r.text), bad + " :: " + r.text);
+  }
+  assert.equal(rd("--none", " " + NONE("batches") + "\n").code, 0, "surrounding blanks are harmless");
+  assert.equal(rd("--none", "batches", "--none", "cards").code, 1, "a collection that read does not need");
+  // A collection that has documents: a proof that says empty contradicts the dump.
+  const d = dumpNow(b), r2 = cmd(b, "read", "--dump", d, "--dumped", "--none", NONE("batches"));
+  assert.equal(r2.code, 1);
+  assert.ok(r2.text.includes("--none says that batches is empty, but the dump holds documents of batches"), r2.text);
+  // An empty result that the database tools or the hook saved is a file, so it needs no proof.
+  fs.rmSync(b.dump, { recursive: true, force: true });
+  fs.mkdirSync(path.join(b.dump, "batches"), { recursive: true });
+  assert.equal(cmd(b, "read", "--dump", b.dump, "--dumped").code, 1, "an empty folder is not a read");
+  fs.writeFileSync(path.join(b.dump, "batches", "page1.txt"), '{"docs":[],"nextCursor":""}\n');
+  assert.equal(cmd(b, "read", "--dump", b.dump, "--dumped").text, "no batches waiting");
 });
 ok("--reply: adopt pins to the version of the reply line of a data-only file; a path relative to the cwd counts", () => {
   const b = fresh();
@@ -1047,7 +1079,7 @@ ok("read: the batches that wait, one line per answer with the card id and what t
   assert.equal(ok2(b, "read").lines[1], "  disk-size  \"Yes\"  \"\"  (act on it)", "an answer line with no flag");
   setState(b, (st) => { st.cards.shift(); });
   assert.equal(ok2(b, "read").lines[1], "  disk-size  \"Yes\"  \"\"  [missing]  (skip)");
-  assert.equal(cmd(b, "read", "--dump", path.join(b.dir, "none"), "--dumped").text, "no batches waiting", "a missing dump is empty");
+  assert.equal(cmd(b, "read", "--dump", path.join(b.dir, "none"), "--dumped", "--none", NONE("batches")).text, "no batches waiting", "a missing dump is empty, with the proof");
 });
 ok("read: a note with no option is a question, the operator's own answer, or no response, by the shared table of cases", () => {
   const b = fresh(), cases = JSON.parse(fs.readFileSync(path.join(here, "fixtures", "note-kinds.json"), "utf8"));
@@ -1493,6 +1525,7 @@ ok("read and adopt refuse without --dumped, log nothing and drop no pending ack"
   apply(b, r);
   assert.equal(ok2(b, "read").lines[0], `decisions.md: the answers of ${BB}`);
 });
+const PURGE_NONE = "   (a collection that the purge emptied leaves no folder: add --none <collection> for it, only when its read ran and returned no documents)";
 ok("every printed array is followed by its if refused and if the reply is lost lines", () => {
   const b = fresh(), st = " --state " + JSON.stringify(b.state), dd = b.dump;
   const after = (r) => r.lines.filter((l) => /^if (refused|the reply is lost):/.test(l));
@@ -1507,7 +1540,7 @@ ok("every printed array is followed by its if refused and if the reply is lost l
     `if the reply is lost: node ${SELF} push batches/${BB}${st}`], "one pair for the ack, none for its cards write");
   apply(b, ak);
   const pg = dumped(b, "purge", "--ids", "old-dns"), key = /^(purge\/\S+):/.exec(pg.lines[0])[1];
-  assert.deepEqual(after(pg), [`if refused: rm -rf ${b.dump}, then P2 responses, batches and cards with versions, then node ${SELF} adopt ${key} --dump ${b.dump} --dumped --reply ${rpl(b)}${st}`,
+  assert.deepEqual(after(pg), [`if refused: rm -rf ${b.dump}, then P2 responses, batches and cards with versions, then node ${SELF} adopt ${key} --dump ${b.dump} --dumped --reply ${rpl(b)}${st}${PURGE_NONE}`,
     `if the reply is lost: node ${SELF} push ${key}${st}`,
     `if refused: rm -rf ${b.dump}, then P2 cards with versions, then node ${SELF} adopt cards --dump ${b.dump} --dumped --reply ${rpl(b)}${st}`, `if the reply is lost: node ${SELF} push cards${st}`]);
   const md = path.join(tmp, "st4.md");
@@ -1523,7 +1556,7 @@ ok("read --all prints handled batches with their time and no ack line", () => {
     "batch b20260104T000000+0000-dddd  \"2026-01-04T00:00:00+00:00\"  1 answers  0 notes  handled \"2026-01-04T01:00:00+00:00\""]);
   assert.deepEqual(r.lines.filter((l) => l.startsWith("  when handled")).length, 1);
   assert.ok(r.lines.includes("  old-dns  \"No\"  \"\"") && r.lines.includes("  disk-size  \"Yes\"  \"\"  [stale-rev]"), "a handled batch's lines carry no hint");
-  assert.deepEqual(cmd(b, "read", "--all", "--dump", path.join(b.dir, "none"), "--dumped").lines, ["no batches in the dump"]);
+  assert.deepEqual(cmd(b, "read", "--all", "--dump", path.join(b.dir, "none"), "--dumped", "--none", NONE("batches")).lines, ["no batches in the dump"]);
 });
 ok("a batch is sent, handled, and sent again: the second batch waits, the first stays handled", () => {
   const b = fresh();
@@ -1546,7 +1579,136 @@ ok("waiting needs no state and reads only batches", () => {
   fs.writeFileSync(path.join(dir, "cards", "x.json"), "{ not json");
   const r = sh("waiting", "--dump", dir);
   assert.deepEqual([r.code, r.lines], [0, ["b1"]]);
-  assert.deepEqual(sh("waiting", "--dump", dir, "--state", path.join(dir, "x.json")).lines, ["waiting: unknown flag --state"]);
+});
+// The ack ledger: a batch that the database shows as handled and this state never acked waits as a foreign ack.
+const foreignBoard = () => {
+  const b = fresh();
+  assert.equal(ok2(b, "read").code, 0);                       // the first run stamps acked_since (12:00)
+  assert.equal(state(b).acked_since, "2026-02-01T12:00:00+00:00");
+  putDoc(b, "batches", "b-f", batch("b-f", "2026-02-01T09:00:00+00:00", { "disk-size": { answer: "Yes", note: "", rev: card(b, "disk-size").rev } }, { status: "handled", handled_at: "2026-02-01T13:00:00+00:00" }));
+  return b;
+};
+ok("ack ledger: ack records the batch id it handles, and a state with no ledger gets its start stamp on the first run", () => {
+  const b = fresh();
+  assert.equal(state(b).acked, undefined);
+  const r = dumped(b, "ack", BB);
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual([state(b).acked, state(b).acked_since], [undefined, "2026-02-01T12:00:00+00:00"], "recorded when confirmed, not when printed");
+  apply(b, r);
+  assert.deepEqual(state(b).acked, { [BB]: "2026-02-01T12:00:00+00:00" });
+  const rd = ok2(b, "read", "--all");
+  assert.ok(!rd.text.includes("[handled elsewhere]"), "an own ack is never foreign");
+  assert.ok(!ok2(b, "read").text.includes(BB), "and it no longer waits");
+});
+ok("ack ledger: a batch handled before the start stamp is exempt, so an existing board floods nothing", () => {
+  const b = fresh();
+  const r = ok2(b, "read", "--all");
+  assert.ok(r.lines.some((l) => l.startsWith("batch b20260102T000000+0000-aaaa") && l.includes("handled")), r.text);
+  assert.ok(!r.text.includes("[handled elsewhere]"), r.text);
+  assert.ok(ok2(b, "read").text.indexOf("aaaa") < 0 && ok2(b, "read").text.indexOf("dddd") < 0);
+});
+ok("ack ledger: read flags a handled batch that the ledger lacks as [handled elsewhere] with a notice, not an order, and writes nothing to the database", () => {
+  const b = foreignBoard();
+  process.env.BOARD_NOW = "2026-02-01T14:00:00Z";
+  try {
+    const r = ok2(b, "read");
+    assert.equal(r.code, 0, r.text);
+    assert.ok(r.lines.includes("batch b-f  \"2026-02-01T09:00:00+00:00\"  1 answers  0 notes  handled \"2026-02-01T13:00:00+00:00\"  [handled elsewhere]"), r.text);
+    assert.ok(r.lines.includes("  b-f: marked handled, but not by this clone. If another session of yours handled it, run ack to record it. If nobody did, handle the answers now and tell the operator."), r.text);
+    assert.ok(!r.text.includes("no working agent read it") && !r.text.includes("foreign"), "no claim that nobody read it: " + r.text);
+    assert.ok(r.lines.includes("  disk-size  \"Yes\"  \"\"  (act on it)"), "its answer carries a hint like a waiting one: " + r.text);
+    assert.ok(r.lines.some((l) => l.startsWith("batch " + BB)), "the sent batch is there too");
+    assert.deepEqual(writesOf(r.lines), [], "no write to the database for it");
+    assert.deepEqual(state(b).acked, undefined, "read records nothing");
+    assert.ok(ok2(b, "read", "--all").text.includes("[handled elsewhere]"));
+    // The watcher's cheap count looks at sent batches only.
+    assert.deepEqual(sh("waiting", "--dump", dumpNow(b)).lines, [BB], "waiting does not look for batches handled elsewhere");
+    const a = dumped(b, "ack", "b-f");
+    assert.equal(a.code, 0, a.text);
+    assert.equal(a.lines[0], "ack b-f: recorded here, the board held it handled already. Nothing is written to the database. The answers go to decisions.md when the next read no longer lists the batch");
+    assert.deepEqual(writesOf(a.lines), [], "nothing is written to the database for it");
+    assert.deepEqual(state(b).acked, { "b-f": "2026-02-01T14:00:00+00:00" }, "no write waits for a confirmation: recorded now");
+    assert.ok(state(b).unlogged["b-f"], "its answers wait for decisions.md as for a normal batch");
+    const again = ok2(b, "read");
+    assert.ok(!again.text.includes("[handled elsewhere]") && !again.text.includes("marked handled, but not by this clone"), again.text);
+    assert.ok(fs.readFileSync(path.join(b.board, "decisions.md"), "utf8").includes("| disk-size | Yes |"), "decisions.md holds the answer");
+  } finally { process.env.BOARD_NOW = "2026-02-01T12:00:00Z"; }
+});
+ok("ack ledger: ack of a batch handled elsewhere writes nothing, applies no control, leaves a newer card as it is, and logs its answers once", () => {
+  const b = foreignBoard(), rev = card(b, "disk-size").rev;
+  putDoc(b, "batches", "b-fc", Object.assign(batch("b-fc", "2026-02-01T09:30:00+00:00", { "disk-size": { answer: "Yes", note: "", rev } }, { status: "handled", handled_at: "2026-02-01T13:10:00+00:00" }), { controlIds: ["disk-size"], controls: { "disk-size": { rev, dismiss: "on" } } }));
+  process.env.BOARD_NOW = "2026-02-01T14:00:00Z";
+  try {
+    const before = JSON.stringify(card(b, "disk-size"));
+    const r = ok2(b, "read");
+    assert.ok(r.text.includes("ack here records it and logs its answers; it applies no control and writes nothing to the database."), r.text);
+    assert.ok(r.lines.some((l) => l.includes("control dismiss") && l.includes("(skip: ack applies no control of a batch handled elsewhere)")), r.text);
+    const a = dumped(b, "ack", "b-fc");
+    assert.equal(a.code, 0, a.text);
+    assert.deepEqual(writesOf(a.lines), [], "no database write: " + a.text);
+    assert.ok(a.lines.includes(`  disk-size: dismiss was in this batch and is not applied here. If the other session did not apply it, do it with node ${SELF} close disk-size ${"--state"} ${JSON.stringify(b.state)}.`), a.text);
+    assert.equal(JSON.stringify(card(b, "disk-size")), before, "the card is untouched");
+    assert.equal(state(b).ctl_closed, undefined);
+    const ex = dumped(b, "ack", "b-fc", "--close", "disk-size");
+    assert.ok(ex.lines.includes(`ack b-fc: --close disk-size not applied. Run: node ${SELF} close disk-size --state ${JSON.stringify(b.state)}`), ex.text);
+    assert.deepEqual(writesOf(ex.lines), [], ex.text);
+    assert.ok(state(b).acked["b-fc"]);
+    ok2(b, "read"); ok2(b, "read");
+    const rows = fs.readFileSync(path.join(b.board, "decisions.md"), "utf8").split("\n").filter((l) => l.startsWith("| disk-size | Yes |") || l.includes("control dismiss"));
+    assert.equal(rows.length, 2, "the answer row and the control row, once each: " + rows.join("\n"));
+    const again = dumped(b, "ack", "b-fc");
+    assert.ok(again.lines[0].includes("already handled"), again.text);
+    assert.equal(fs.readFileSync(path.join(b.board, "decisions.md"), "utf8").split("\n").filter((l) => l.startsWith("| disk-size | Yes |")).length, 1, "no second row");
+  } finally { process.env.BOARD_NOW = "2026-02-01T12:00:00Z"; }
+});
+ok("ack ledger: a batch acked by an older version (pending key, no ledger entry) is recorded when its answers are logged, so no second row and no notice", () => {
+  const b = fresh();
+  assert.equal(ok2(b, "read").code, 0);
+  putDoc(b, "batches", "b-old", batch("b-old", "2026-02-01T09:00:00+00:00", {}, { status: "handled", handled_at: "2026-02-01T13:00:00+00:00" }));
+  setState(b, (st) => { st.pending = { "batches/b-old": { op: "update", collection: "batches", doc_id: "b-old", if_version: 1 } }; st.unlogged = { "b-old": [["disk-size", "Yes", "", "2026-02-01"]] }; });
+  const r1 = ok2(b, "read");
+  assert.ok(r1.lines.includes("decisions.md: the answers of b-old"), r1.text);
+  assert.ok(!r1.text.includes("[handled elsewhere]") && !r1.text.includes("batch b-old"), "not flagged in the same read: " + r1.text);
+  assert.ok(state(b).acked["b-old"], "recorded in the ledger");
+  const r2 = ok2(b, "read", "--all");
+  assert.ok(!r2.text.includes("[handled elsewhere]"), r2.text);
+  assert.equal(fs.readFileSync(path.join(b.board, "decisions.md"), "utf8").split("\n").filter((l) => l.startsWith("| disk-size | Yes |")).length, 1);
+});
+ok("ack ledger: a batch with a pending ack of this state is never flagged (kills dropping the pending ids from the ledger)", () => {
+  const b = fresh();
+  assert.equal(ok2(b, "read").code, 0);
+  putDoc(b, "batches", "b-pd", batch("b-pd", "2026-02-01T09:00:00+00:00", {}, { status: "handled", handled_at: "2026-02-01T13:00:00+00:00" }));
+  assert.ok(ok2(b, "read").text.includes("[handled elsewhere]"), "control: without a pending key it is flagged");
+  setState(b, (st) => { st.pending = { "batches/b-pd": { op: "update", collection: "batches", doc_id: "b-pd", if_version: 1 } }; });
+  assert.ok(!ok2(b, "read").text.includes("[handled elsewhere]"), "with the pending key it is own");
+});
+ok("ack ledger: ack of an own batch that is handled already records it (kills not recording acked)", () => {
+  const b = fresh();
+  assert.equal(ok2(b, "read").code, 0);
+  putDoc(b, "batches", "b-ex", batch("b-ex", "2026-02-01T09:00:00+00:00", {}, { status: "handled", handled_at: "2026-02-01T11:00:00+00:00" }));
+  const a = dumped(b, "ack", "b-ex");
+  assert.ok(a.lines[0].includes("already handled"), a.text);
+  assert.ok(state(b).acked && state(b).acked["b-ex"], "recorded");
+});
+// The boundary of the ledger: handled_at equal to acked_since counts (kills the mutant ">=" to ">").
+ok("ack ledger: a batch handled at exactly the start stamp is flagged", () => {
+  const b = fresh();
+  assert.equal(ok2(b, "read").code, 0);
+  putDoc(b, "batches", "b-eq", batch("b-eq", "2026-02-01T09:00:00+00:00", {}, { status: "handled", handled_at: state(b).acked_since }));
+  putDoc(b, "batches", "b-lt", batch("b-lt", "2026-02-01T09:00:00+00:00", {}, { status: "handled", handled_at: "2026-02-01T11:59:59+00:00" }));
+  const r = ok2(b, "read");
+  assert.ok(r.text.includes("batch b-eq") && r.text.includes("[handled elsewhere]"), r.text);
+  assert.ok(!r.text.includes("batch b-lt"), "one second earlier is exempt: " + r.text);
+});
+ok("ack ledger: the id enters the ledger when the ack array is confirmed, not when it is printed", () => {
+  const b = fresh();
+  const r = dumped(b, "ack", BB);
+  assert.equal(r.code, 0, r.text);
+  assert.equal(state(b).acked, undefined);
+  assert.deepEqual(state(b).ackwait && Object.keys(state(b).ackwait), [BB], "waits for the confirmation");
+  assert.equal(strict(b, "confirm").code, 0);
+  assert.deepEqual(state(b).acked, { [BB]: "2026-02-01T12:00:00+00:00" });
+  assert.equal(state(b).ackwait, undefined);
 });
 ok("every stamp the plugin writes has an offset", () => {
   const b = fresh(false, path.join(fs.mkdtempSync(path.join(tmp, "db-")), "db"));
@@ -1651,7 +1813,13 @@ ok("the watch brief makes one database call per poll", () => {
   assert.ok(!/\bP2\b/.test(loop) && !/acks/.test(loop) && !/--state/.test(loop), "no P2, no acks, no --state in the loop");
   assert.ok(!brief.includes("next_cursor"));
   const skill = fs.readFileSync(SKILL_MD, "utf8");
-  assert.ok(section(skill, "## Platform execution notes").includes('`{"action": "query", "url": URL, "collection": "batches", "out_dir": ".board/dump", "query": {"where": [["status", "==", "sent"]], "limit": 1000}}`'));
+  assert.ok(section(skill, "## Platform execution notes").includes('`{"action": "list", "url": URL, "collection": "batches", "out_dir": ".board/dump", "query": {"limit": 1000}}`'));
+  assert.ok(!skill.includes('"where"'), "P4 is the plain list: a status query never returns a handled batch");
+  const flow = section(skill, "## Read and handle the answers"), rules = section(skill, "## Script rules");
+  assert.ok(flow.includes("--none batches"), "the read step passes the statement");
+  assert.ok(rules.includes("--none <collection>") && rules.includes("the script cannot verify it") && !skill.includes("No documents matched"), "the rules name the statement and no tool reply");
+  const watchSec = section(skill, "## Watch for answers");
+  assert.ok(watchSec.includes("off by default") && watchSec.includes("--long") && watchSec.includes("clear request of the operator") && watchSec.includes("explicit interval and run time"), watchSec);
 });
 ok("SKILL.md stays short", () => {
   const n = fs.readFileSync(SKILL_MD, "utf8").length;
@@ -1821,6 +1989,34 @@ function ctlLine(b, id, x, key) {
   const r = ok2(b, "read");
   return r.lines.find((l) => l.startsWith(`  ${id}  control ${key || ""}`)) || r.text;
 }
+// A foreign batch with controls logs the same rows as the same batch sent, and applies and writes nothing.
+ok("ack ledger: acking a batch handled elsewhere logs its answers as for a sent batch, applies no control and writes nothing", () => {
+  const run1 = (foreign) => {
+    const b = ctlBoard(ALL_ON, "UTC");
+    assert.equal(ok2(b, "read").code, 0);
+    const x = ctlBatch("b-c", "2026-02-01T09:00:00+00:00", { "tracker-7": { rev: 1, dismiss: "on", keep: { assign: "", done: "off" } }, "disk-size": { rev: 2, snooze: "2026-11-20" } },
+      { itemIds: ["disk-size"], answers: { "disk-size": { answer: "Yes", note: "", rev: 2 } } });
+    putDoc(b, "batches", "b-c", foreign ? Object.assign(x, { status: "handled", handled_at: "2026-02-01T13:00:00+00:00" }) : x);
+    process.env.BOARD_NOW = "2026-02-01T14:00:00Z";
+    try {
+      const a = dumped(b, "ack", "b-c");
+      assert.equal(a.code, 0, a.text);
+      const ws = writesOf(a.lines).flat();
+      apply(b, a);
+      const st = state(b);
+      return { cards: st.cards.map((c) => [c.id, c.status]), ctl: st.ctl_closed, snoozed: st.snoozed, held: st.held, unlogged: st.unlogged, batchWrites: ws.filter((w) => w.collection === "batches").length, cardWrites: ws.filter((w) => w.collection === "cards").length, acked: Object.keys(st.acked || {}) };
+    } finally { process.env.BOARD_NOW = "2026-02-01T12:00:00Z"; }
+  };
+  const s4 = run1(false), s4s = run1(true);
+  assert.equal(s4.batchWrites, 1); assert.equal(s4s.batchWrites, 0);
+  assert.equal(s4s.cardWrites, 0, "no cards write");
+  assert.deepEqual(s4s.unlogged, s4.unlogged);
+  assert.deepEqual([s4s.ctl, s4s.snoozed, s4s.held], [undefined, undefined, undefined], "no control applied");
+  assert.deepEqual(s4s.cards.find((c) => c[0] === "tracker-7"), ["tracker-7", "open"], "the dismiss closed nothing");
+  assert.deepEqual(s4.cards.find((c) => c[0] === "tracker-7"), ["tracker-7", "closed"], "the sent batch closes it");
+  assert.deepEqual(s4s.acked, ["b-c"], "the ledger holds the id at once");
+  assert.ok(!JSON.stringify(s4s).includes("ack applies nothing here"));
+});
 ok("read prints one control line per change, after the answers, with its flags and what to do", () => {
   const b = ctlBoard(ALL_ON, "Europe/Warsaw");
   putDoc(b, "batches", CB, theBatch());
@@ -1869,7 +2065,7 @@ ok("read prints one control line per change, after the answers, with its flags a
   assert.ok(s8.lines.includes("note: no link: 1 cards"), s8.text);
   assert.ok(ctlLine(b, "tracker-8", { rev: 1, close: "on" }).includes('(close item "tracker" "8" link none in its source with the operator\'s own tool for it;'));
   fs.rmSync(path.join(b.db, "batches", "b-ctl.json"));
-  putDoc(b, "batches", "b-h", ctlBatch("b-h", "2026-11-13T12:00:00+00:00", { "tracker-7": { rev: 1, dismiss: "on" } }, { status: "handled", handled_at: "2026-11-13T13:00:00+00:00" }));
+  putDoc(b, "batches", "b-h", ctlBatch("b-h", "2026-11-13T12:00:00+00:00", { "tracker-7": { rev: 1, dismiss: "on" } }, { status: "handled", handled_at: "2026-01-13T13:00:00+00:00" }));
   r = ok2(b, "read", "--all");
   assert.ok(r.lines.includes('  tracker-7  control dismiss "on"'), r.text);
 });
@@ -2594,7 +2790,9 @@ ok("sync: a dismissed card that returns on a new input drops its result", () => 
   assert.equal("result" in card(b, "tracker-7"), false);
 });
 // watch: a board with the wake config x (tz UTC) and the link stored by check --url.
-function wakeBoard(wake) {
+// The test's own interval and run time for a poll mode that names none: the script has no default (a test of that passes raw).
+function wakeBoard(wake, raw) {
+  if (!raw && wake && (wake.mode === "poll" || wake.mode === "both")) wake = Object.assign(wake.mode === "poll" ? { poll_seconds: 300, poll_limit: 24 } : { poll_seconds: 900, poll_limit: 32 }, wake);
   const b = fresh();
   cfgOf(b, (c) => { c.wake = wake; });
   const r = cmd(b, "check", "--url", URL1);
@@ -2622,7 +2820,7 @@ ok("watch: poll starts one watcher, writes the watch file and the status window,
   const bi = r.lines.indexOf("--- brief"), e = r.lines.indexOf("--- end"), brief = r.lines.slice(bi + 1, e).join("\n");
   assert.ok(bi > 1 && e > bi && r.lines.indexOf("no writes") < 0, "the array comes before the brief");
   assert.ok(brief.includes('ToolSearch("select:ArtifactData")'));
-  assert.ok(brief.includes(`"url":"${URL1}"`) && brief.includes(`"out_dir":${JSON.stringify(b.wd)}`) && brief.includes('"where":[["status","==","sent"]]'), brief);
+  assert.ok(brief.includes(`"url":"${URL1}"`) && brief.includes(`"out_dir":${JSON.stringify(b.wd)}`) && brief.includes('"action":"query"') && brief.includes('"collection":"batches"') && brief.includes('"where":[["status","==","sent"]]'), brief);
   const id = watchJson(b).watcher;
   assert.match(id, /^w[0-9a-f]{6}$/, "a plain id");
   assert.ok(r.lines.includes(`   node "${path.join(SKILL, "scripts", "board.mjs")}" waiting --count "${b.wf}" --watcher ${id}`), brief);
@@ -2636,12 +2834,67 @@ ok("watch: poll starts one watcher, writes the watch file and the status window,
   assert.deepEqual(statusOut(r).watch, { started: T0, until: T14 });
   assert.deepEqual(watchJson(b), { dump: b.wd, seconds: 300, limit: 24, poll: 0, started: T0, until: T14, watcher: id, state: b.state });
 });
-ok("watch: both uses 900 s and 32 polls by default, the config values when set, and prints the comments line", () => {
+ok("ack ledger: the watcher's waiting --count looks at sent batches only and does not report a batch handled elsewhere", () => {
+  const b = pollStarted();
+  const id = watchJson(b).watcher;
+  assert.equal(ok2(b, "read").code, 0);
+  putDoc(b, "batches", "b-f", batch("b-f", "2026-02-01T09:00:00+00:00", {}, { status: "handled", handled_at: "2026-02-01T13:00:00+00:00" }));
+  process.env.BOARD_NOW = "2026-02-01T14:00:00Z";
+  try {
+    dump(b.db, b.wd);
+    const r = poll(b, id);
+    assert.equal(r.code, 0, r.text);
+    assert.ok(r.lines[0].startsWith("batches ") && !r.text.includes("b-f") && !r.text.includes("[handled elsewhere]"), r.text);
+  } finally { process.env.BOARD_NOW = "2026-02-01T12:00:00Z"; }
+});
+ok("watch: both uses the interval and the run time of the config and prints the comments line", () => {
   let r = cmd(wakeBoard({ mode: "both" }), "watch");
   assert.equal(r.lines[0], startLine("both", 900, 32, "2026-02-01T20:00:00+00:00"));
   assert.equal(r.lines[r.lines.indexOf("--- end") + 1], COMMENTS);
   r = cmd(wakeBoard({ mode: "both", poll_seconds: 600, poll_limit: 6 }), "watch");
   assert.equal(r.lines[0], startLine("both", 600, 6, "2026-02-01T13:00:00+00:00"));
+});
+ok("watch: a poll mode has no default interval and no default run time; the board is not watched until both are given", () => {
+  for (const wake of [{ mode: "poll" }, { mode: "both" }, { mode: "poll", poll_seconds: 300 }, { mode: "both", poll_limit: 5 }]) {
+    const b = fresh();
+    cfgOf(b, (c) => { c.wake = wake; });
+    const ck = cmd(b, "check", "--url", URL1);
+    assert.equal(ck.code, 1, JSON.stringify(wake));
+    assert.ok(ck.lines.some((l) => /^problem: config wake\.poll_(seconds|limit): required when wake\.mode is (poll|both); there is no default/.test(l)), ck.text);
+    const w = cmd(b, "watch");
+    assert.equal(w.code, 1);
+    assert.ok(/config wake\.poll_(seconds|limit): required when wake\.mode is/.test(w.text), w.text);
+    assert.equal(fs.existsSync(path.join(b.board, "watch.json")), false, "no watch file");
+  }
+  // The page reads such a config as a mode with no poll.
+  assert.deepEqual([P.wakePlan({ mode: "poll" }).mode, P.wakePlan({ mode: "both", poll_seconds: 600 }).mode], ["off", "comment"]);
+});
+ok("watch: a window over 24 hours is refused unless --long, which is for a clear request of the operator", () => {
+  const long = { mode: "poll", poll_seconds: 3600, poll_limit: 25 };
+  let b = wakeBoard(long), r = cmd(b, "watch");
+  assert.equal(r.code, 1);
+  assert.ok(r.text.includes("is a window of 25 hours 0 minutes, over 24 hours.") && r.text.includes("only on a clear request of the operator") && r.text.includes("watch --long"), r.text);
+  assert.equal(fs.existsSync(b.wf), false);
+  // The case that rounded wrongly: 300 s x 289 polls is 24 hours 5 minutes, not "24 hours, over 24".
+  const odd = cmd(wakeBoard({ mode: "poll", poll_seconds: 300, poll_limit: 289 }), "watch");
+  assert.ok(odd.text.includes("is a window of 24 hours 5 minutes, over 24 hours."), odd.text);
+  r = cmd(b, "watch", "--long");
+  assert.equal(r.code, 0, r.text);
+  assert.equal(watchJson(b).limit, 25);
+  // Exactly 24 hours needs no extra word, and the flag changes nothing for a shorter window.
+  b = wakeBoard({ mode: "poll", poll_seconds: 3600, poll_limit: 24 });
+  assert.equal(cmd(b, "watch").code, 0);
+  assert.equal(cmd(wakeBoard({ mode: "poll", poll_seconds: 300, poll_limit: 24 }), "watch", "--long").code, 0);
+});
+ok("watch: wake off and wake comment start no watcher; the comment line says that a comment starts no turn in a normal local session", () => {
+  const off = cmd(wakeBoard({ mode: "off" }), "watch");
+  assert.equal(off.lines[0], "wake off: start no watcher. Read the board at the start of the session and when the operator asks.");
+  const c = cmd(wakeBoard({ mode: "comment" }), "watch");
+  assert.ok(c.lines[0].startsWith("wake comment: start no watcher. A comment on the board starts no turn in a normal local session"), c.lines[0]);
+  assert.equal(c.lines[1], COMMENTS);
+  const none = fresh(), r = cmd(none, "check", "--url", URL1);
+  assert.equal(r.code, 0, r.text);
+  assert.equal(cmd(none, "watch").lines[0], "wake off: start no watcher. Read the board at the start of the session and when the operator asks.", "no wake in the config is off");
 });
 ok("watch: before the first poll a second call prints the same brief again and writes nothing", () => {
   const b = pollStarted(), first = watchJson(b), saved = fs.readFileSync(b.state, "utf8");
@@ -2880,15 +3133,15 @@ ok("watch --restart: before until at the limit it starts one; inside a running w
   assert.ok(w.watcher !== old && w.poll === 0, JSON.stringify(w));
   assert.ok(rs.lines.some((l) => l.endsWith(`--watcher ${w.watcher}`)), rs.text);
   b = wakeBoard({ mode: "off" });
-  assert.deepEqual(cmd(b, "watch", "--restart").lines, ["wake off: start no watcher. Read the board when the operator asks.", "no writes"]);
+  assert.deepEqual(cmd(b, "watch", "--restart").lines, ["wake off: start no watcher. Read the board at the start of the session and when the operator asks.", "no writes"]);
   assert.equal(fs.existsSync(b.wf), false);
 });
 ok("watch: comment and off start no watcher", () => {
   let b = wakeBoard({ mode: "comment" });
-  assert.deepEqual(cmd(b, "watch").lines, ["wake comment: start no watcher; a comment on the board wakes you.", COMMENTS, "no writes"]);
+  assert.deepEqual(cmd(b, "watch").lines, ["wake comment: start no watcher. A comment on the board starts no turn in a normal local session: read the board at the start of the session and when the operator asks.", COMMENTS, "no writes"]);
   assert.equal(fs.existsSync(b.wf), false);
   b = wakeBoard({ mode: "off" });
-  assert.deepEqual(cmd(b, "watch").lines, ["wake off: start no watcher. Read the board when the operator asks.", "no writes"]);
+  assert.deepEqual(cmd(b, "watch").lines, ["wake off: start no watcher. Read the board at the start of the session and when the operator asks.", "no writes"]);
   assert.equal(fs.existsSync(b.wf), false);
 });
 ok("watch: keeps now, next and waiting of the last status", () => {
@@ -2911,12 +3164,12 @@ ok("watch keeps the updated time of the last status and changes only the window;
 });
 ok("watch: refuses without a board URL or with bad wake values", () => {
   let b = fresh(false);
-  cfgOf(b, (c) => { c.wake = { mode: "poll" }; });
+  cfgOf(b, (c) => { c.wake = { mode: "poll", poll_seconds: 300, poll_limit: 24 }; });
   assert.equal(cmd(b, "check").code, 0);
   let r = cmd(b, "watch");
   assert.deepEqual([r.code, r.lines], [1, [`watch: no board URL in ${b.state}. Run node ${SELF} check --url <the artifact link> --state ${JSON.stringify(b.state)} once, then watch again`]]);
   b = wakeBoard({ mode: "poll" });
-  cfgOf(b, (c) => { c.wake = { mode: "poll", poll_seconds: 5 }; });
+  cfgOf(b, (c) => { c.wake = { mode: "poll", poll_seconds: 5, poll_limit: 24 }; });
   r = cmd(b, "watch");
   assert.deepEqual([r.code, r.lines], [1, ["config wake.poll_seconds: a whole number from 60 to 86400", `fix the config, then run \`node ${SELF} check --state ${JSON.stringify(b.state)}\``]]);
 });
@@ -3253,7 +3506,7 @@ ok("printed command lines quote the board paths for the shell: a space, $(...) a
     fs.mkdirSync(board);
     fs.cpSync(path.join(FIX, "dump"), db, { recursive: true });
     const config = JSON.parse(fs.readFileSync(path.join(FIX, "config.json"), "utf8"));
-    Object.assign(config, { tz: "UTC", wake: { mode: "poll" }, status: { guide: true } });
+    Object.assign(config, { tz: "UTC", wake: { mode: "poll", poll_seconds: 300, poll_limit: 24 }, status: { guide: true } });
     fs.writeFileSync(path.join(board, "config.json"), JSON.stringify(config));
     fs.copyFileSync(path.join(FIX, "state.json"), path.join(board, "state.json"));
     const b = { db, state: path.join(board, "state.json"), dir: root, board, dump: path.join(board, "dump") };
@@ -3291,7 +3544,7 @@ ok("a board, --state, --dump or --count path with a line break, a control charac
     const root = fs.mkdtempSync(path.join(tmp, "nl-")), board = path.join(root, name);
     fs.mkdirSync(board);
     const config = JSON.parse(fs.readFileSync(path.join(FIX, "config.json"), "utf8"));
-    Object.assign(config, { tz: "UTC", wake: { mode: "poll" } });
+    Object.assign(config, { tz: "UTC", wake: { mode: "poll", poll_seconds: 300, poll_limit: 24 } });
     fs.writeFileSync(path.join(board, "config.json"), JSON.stringify(config));
     const st = path.join(board, "state.json"), refusal = (c, p) => `${c}: the path ${JSON.stringify(p).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029")} holds a line break or a control character; use another path`;
     for (const c of ["check", "sync", "watch", "read"]) {
@@ -4092,6 +4345,24 @@ ok("tool result: a damaged or hand-built file is refused with a reason", () => {
   refuse(good.replace('{"data":{"x":1}', '{"data":{"x":\n1}'), /not a JSON object/, "a line break inside a document");
   refuse(listText([["a", { x: 1 }, 1]]).replace('"id":"a"', '"id":"a","tooLarge":true'), /too large for a list/, "too large");
   refuse(listText([["a", { x: 1 }, 1]]).replace('"data":{"x":1},', ""), /has no data/, "no data");
+});
+ok("tool result: the last numbered page must have no nextCursor and the page numbers have no gap; a folder of 1000 files prints no warning", () => {
+  const dir = path.join(tmp, "cut-" + n);
+  saveTo(dir, "batches/page1.txt", listText([["b-a", { status: "sent" }, 1]], "c1"));
+  saveTo(dir, "batches/page2.txt", listText([["b-b", { status: "sent" }, 1]], "c2"));
+  saveTo(dir, "batches/page3.txt", listText([["b-c", { status: "sent" }, 1]]));
+  assert.equal(readDump(dir).col("batches").size, 3, "pages 1 to 3, the last with no cursor");
+  fs.rmSync(path.join(dir, "batches", "page2.txt"));
+  assert.throws(() => readDump(dir), /the saved pages are not page1\.txt, page2\.txt, \.\.\. with no gap, so a page is missing/);
+  saveTo(dir, "batches/page1.txt", listText([["b-a", { status: "sent" }, 1]]));
+  saveTo(dir, "batches/page2.txt", listText([["b-b", { status: "sent" }, 1]], "c2"));
+  fs.rmSync(path.join(dir, "batches", "page3.txt"));
+  assert.throws(() => readDump(dir), /the last saved page \(page2\.txt\) has a nextCursor/);
+  // The data tool saves one file per document and no cursor: the script cannot tell a cut list, so it warns of nothing.
+  const big = path.join(tmp, "big-" + n);
+  for (let i = 0; i < 1000; i++) saveTo(big, "batches/b" + i + ".json", JSON.stringify({ version: 1, data: batch("b" + i, "2026-01-01T00:00:00+00:00", {}, { status: "handled" }) }));
+  const fb = fresh(), warn = (d) => cmd(fb, "read", "--dump", d, "--dumped").lines.filter((l) => l.startsWith("warning: "));
+  assert.deepEqual(warn(big), [], "1000 files: no warning");
 });
 ok("tool result: a page with a nextCursor needs a last page; a db_get in parts, a repeated id and an empty file are refused", () => {
   const dir = path.join(tmp, "pages-" + n);

@@ -860,11 +860,12 @@ const NOWS = () => new Date().toISOString().slice(0, 19) + "+00:00";
 // One unsent answer on card a; the page has loaded.
 function answered(x, o) {
   Object.assign(x.W.loaded, { items: true, responses: true, notes: true, config: true });
-  x.W.applyConfig(Object.assign({ tz: "UTC" }, o || {}));
+  // The default wake mode is off; these tests are about the comment, so their board asks for it unless the test says otherwise.
+  x.W.applyConfig(Object.assign({ tz: "UTC", wake: { mode: "comment" } }, o || {}));
   x.W.items.set("a", x.W.coerce("item", { id: "a", title: "A", options: ["Yes", "No"], status: "open", rev: 1, updated: "2026-01-01T00:00:00+00:00" }));
   x.W.resp.set("a", Object.assign(x.W.coerce("response", { choice: "Yes", note: "", rev: 1, sent: false, updated: NOWS() }), { itemId: "a" }));
 }
-const WAKE = "Read the decision board: answers were sent.";
+const WAKE = "Board bell for the terminal session that owns this board. Nothing to do here: do not reply, do not read or change the board.";
 // The bar at the top: [on, its button hidden, its line]. While it shows, the old Wake button and the line under Send are away.
 // The line of the bar starts with OWED and then names the remedy; barText gives the whole line.
 const OWED = "Saved. The agent does not know yet";
@@ -987,6 +988,16 @@ aok("Keep as a note: a note that is removed before the page saw it frees the but
   assert.deepEqual([x.writes.length, x.deletes.length], [2, 0], "the button works again: the tap adds a note");
   assert.equal(x.writes[1][1].kept, true);
 });
+aok("wake: with no wake in the config (the default is off) Send posts no comment and tells the operator to tell the agent; the text of a wake is a bell with no instruction to act on", async () => {
+  const x = wakeBox();
+  answered(x, { wake: {} });
+  x.W.send(); await settle();
+  assert.ok(x.writes.some(([p]) => p.startsWith("batches/")), "the batch went out");
+  assert.equal(x.comments.sent.length, 0);
+  assert.equal(x.W.wakeNotice(x.W.wakePlan({}), "none"), "Sent. Tell the agent to read the board.");
+  assert.ok(!/read the (decision )?board|answers were sent/i.test(x.W.WAKE_TEXT.replace(/do not read or change the board/, "")), "no instruction to read");
+  assert.ok(/do not reply, do not read or change the board/.test(x.W.WAKE_TEXT) && /terminal session that owns this board/.test(x.W.WAKE_TEXT));
+});
 aok("wake: Send posts exactly WAKE_TEXT on a new thread, saves the thread to meta/wake, and the next wake reuses it", async () => {
   const x = wakeBox();
   answered(x);
@@ -1020,7 +1031,7 @@ aok("wake: a failed meta/wake write says the thread was not saved on a new threa
   x.W.wakeDoc = x.W.coerce("wake", { thread: "th-1", updated: "2026-01-01T00:00:00+00:00" });
   assert.equal(await x.W.wakeAgent(x.W.wakeAnchor()), "sent_time_unsaved");
   x.W.setWakeOutcome("sent_time_unsaved"); x.W.render();
-  assert.equal(x.els.wakestate.textContent, "Sent, and the agent was woken. The wake time was not saved.");
+  assert.equal(x.els.wakestate.textContent, "Sent. A comment was posted; it wakes a session that listens for comments. The wake time was not saved.");
 });
 aok("wake: a Send that fails at the mark stage still wakes; one that fails at the batch or sends nothing does not", async () => {
   let x = wakeBox({ failSet: (p) => p.startsWith("responses/") });
@@ -1029,7 +1040,7 @@ aok("wake: a Send that fails at the mark stage still wakes; one that fails at th
   assert.equal(x.comments.sent.length, 1);
   assert.equal(x.W.wakeOutcome, "mark_sent");
   x.W.render();
-  assert.equal(x.els.wakestate.textContent, "Sent, but some answers were not marked sent. The agent was woken.");
+  assert.equal(x.els.wakestate.textContent, "Sent, but some answers were not marked sent. A comment was posted; it wakes a session that listens for comments.");
   x = wakeBox({ failSet: (p) => p.startsWith("batches/") });
   answered(x);
   x.W.send(); await settle();
@@ -1043,18 +1054,18 @@ aok("wake: a Send that fails at the mark stage still wakes; one that fails at th
 aok("wake: each outcome shows its notice and the Wake button only where a tap can help; a plain notice clears after 30 s", async () => {
   // The last column: the bar at the top shows, so it carries the one Wake button and the one message.
   const cases = [
-    [{ can: "no_session" }, { wake: { mode: "both" } }, "Sent. No agent session takes comments here; the poll every 15 min picks it up.", true, false, true],
+    [{ can: "no_session" }, { wake: { mode: "both", poll_seconds: 900, poll_limit: 32 } }, "Sent. No agent session takes comments here; the poll every 15 min picks it up.", true, false, true],
     [{ reject: () => ({ code: "claude_unavailable" }) }, {}, "Sent. The wake comment did not go out. Click outside the board, wait a few seconds, then tap Wake the agent.", false, false, true],
     [{ reject: () => ({ code: "consent_required" }) }, {}, "Sent. Allow comments from this page, then tap Wake the agent.", false, false, true],
     [{ reject: () => ({ code: "rate_limited" }) }, {}, "Sent. Too many wakes just now; tap Wake the agent in a minute.", false, false, true],
-    [{ reject: () => ({ code: "forbidden" }) }, { wake: { mode: "both" } }, "Sent. No agent session takes comments here; the poll every 15 min picks it up.", true, false, true],
-    [{ noSend: true }, { wake: { mode: "both" } }, "Sent. No agent session takes comments here; the poll every 15 min picks it up.", true],
+    [{ reject: () => ({ code: "forbidden" }) }, { wake: { mode: "both", poll_seconds: 900, poll_limit: 32 } }, "Sent. No agent session takes comments here; the poll every 15 min picks it up.", true, false, true],
+    [{ noSend: true }, { wake: { mode: "both", poll_seconds: 900, poll_limit: 32 } }, "Sent. No agent session takes comments here; the poll every 15 min picks it up.", true],
     [{ can: "writers_only" }, { wake: { mode: "comment" } }, "Sent. No agent session takes comments here; tell the agent to read the board.", true, false, true],
-    [{}, { wake: { mode: "poll" } }, "Sent. The watcher picks it up within 5 min.", true],
+    [{}, { wake: { mode: "poll", poll_seconds: 300, poll_limit: 24 } }, "Sent. The watcher picks it up within 5 min.", true],
     [{}, { wake: { mode: "off" } }, "Sent. Tell the agent to read the board.", true],
-    [null, { wake: { mode: "both" } }, "Sent. This page cannot post comments: ask the agent to republish it. The poll every 15 min picks it up.", true, true],
+    [null, { wake: { mode: "both", poll_seconds: 900, poll_limit: 32 } }, "Sent. This page cannot post comments: ask the agent to republish it. The poll every 15 min picks it up.", true, true],
     [null, {}, "Sent. The wake is not ready yet: tap Wake in a moment.", false, false, true],
-    [{}, {}, "Sent, and the agent was woken by a comment.", true],
+    [{}, {}, "Sent. A comment was posted; it wakes a session that listens for comments.", true],
   ];
   for (const [co, conf, text, hidden, off, owed] of cases) {
     const x = wakeBox({ comments: co ? stubComments(co) : null, commentsOff: off });
@@ -1104,7 +1115,7 @@ aok("wake: a tap before the comments capability resolved says Not ready yet and 
   const tap = (x) => x.W.wakeAgent(x.W.wakeAnchor()).then((o) => x.W.setWakeOutcome(o, true));   // what the #wake click does
   for (const mode of ["both", "comment"]) {
     const x = wakeBox({ comments: null, commentsOff: false });
-    answered(x, { wake: { mode } });
+    answered(x, { wake: Object.assign({ mode }, mode === "both" ? { poll_seconds: 900, poll_limit: 32 } : {}) });
     await tap(x); await settle();
     x.W.render();
     assert.deepEqual([x.W.wakeOutcome, x.els.wakestate.textContent, x.els.wake.hidden], ["not_ready", "Not ready yet. Try again in a moment.", false], mode);
@@ -1123,7 +1134,7 @@ aok("wake: a Send before the comments capability resolved says it was sent; 30 s
   const card = { id: "a", title: "A", options: ["Yes", "No"], status: "open", rev: 1, updated: "2026-01-01T00:00:00+00:00" };
   let resolve;
   const commentsP = new Promise((r) => { resolve = r; });
-  const x = wakeBox({ load: true, commentsP, metaDocs: { "meta/config": { tz: "UTC" } },
+  const x = wakeBox({ load: true, commentsP, metaDocs: { "meta/config": { tz: "UTC", wake: { mode: "comment" } } },
     cols: { cards: [{ id: "main", data: { cards: [card] } }], responses: [{ id: "a", data: { choice: "Yes", note: "", rev: 1, sent: false, updated: NOWS() } }] } });
   await settle();
   const bound = x.later.filter((l) => l.ms === 30000 && !l.cleared);
@@ -1145,9 +1156,9 @@ aok("wake: a Send before the comments capability resolved says it was sent; 30 s
   x.W.send(); await settle();
   x.W.render();
   assert.equal(late.sent.length, 1, "the next Send wakes once");
-  assert.deepEqual([x.W.wakeOutcome, x.els.wakestate.textContent, x.els.wake.hidden], ["sent", "Sent, and the agent was woken by a comment.", true]);
+  assert.deepEqual([x.W.wakeOutcome, x.els.wakestate.textContent, x.els.wake.hidden], ["sent", "Sent. A comment was posted; it wakes a session that listens for comments.", true]);
   // A capability that resolves to null stays absent.
-  const y = wakeBox({ load: true, commentsP: Promise.resolve(null), metaDocs: { "meta/config": { tz: "UTC" } } });
+  const y = wakeBox({ load: true, commentsP: Promise.resolve(null), metaDocs: { "meta/config": { tz: "UTC", wake: { mode: "comment" } } } });
   await settle();
   assert.deepEqual([y.W.comments, y.W.commentsOff], [null, true]);
   assert.equal(await y.W.wakeAgent(y.W.wakeAnchor()), "no_capability");
@@ -1174,12 +1185,12 @@ aok("wake bar: a Send whose wake comment did not go out shows the bar; it stays 
     delete co.reject; delete co.can;                                // the platform takes the comment now
     await tap(); await settle();
     assert.deepEqual(bar(x), BAR_OFF, "after a press that went out: " + name);
-    assert.deepEqual(under(x), ["Sent, and the agent was woken by a comment.", true], "the old line is back: " + name);
+    assert.deepEqual(under(x), ["Sent. A comment was posted; it wakes a session that listens for comments.", true], "the old line is back: " + name);
     assert.deepEqual(bar(x), BAR_OFF, "it stays away: " + name);
   }
 });
 aok("wake bar: not shown when the comment went out, when nothing was sent, when the batch failed, in a mode without comments, or when the page cannot post comments", async () => {
-  const quiet = [[{}, {}, {}], [{}, {}, { failSet: (p) => p.startsWith("batches/") }], [{ reject: () => ({ code: "claude_unavailable" }) }, { wake: { mode: "poll" } }, {}],
+  const quiet = [[{}, {}, {}], [{}, {}, { failSet: (p) => p.startsWith("batches/") }], [{ reject: () => ({ code: "claude_unavailable" }) }, { wake: { mode: "poll", poll_seconds: 300, poll_limit: 24 } }, {}],
     [{ reject: () => ({ code: "claude_unavailable" }) }, { wake: { mode: "off" } }, {}], [{ noSend: true }, {}, {}], [null, {}, { commentsOff: true }]];
   for (const [co, conf, box] of quiet) {
     const x = wakeBox(Object.assign({ comments: co ? stubComments(co) : null }, box));
@@ -1378,10 +1389,10 @@ aok("wake bar: its one line names the remedy of the outcome, and a refused press
     assert.equal(barText(x), OWED + REM[code], code + " after a second Send");
     delete co.reject;
     await tap(); await settle();
-    assert.deepEqual([barText(x), under(x)], ["", ["Sent, and the agent was woken by a comment.", true]]);
+    assert.deepEqual([barText(x), under(x)], ["", ["Sent. A comment was posted; it wakes a session that listens for comments.", true]]);
   }
   const s = wakeBox({ comments: stubComments({ can: "no_session" }) });
-  answered(s, { wake: { mode: "both" } });
+  answered(s, { wake: { mode: "both", poll_seconds: 900, poll_limit: 32 } });
   s.W.send(); await settle();
   assert.equal(barText(s), OWED + ". No agent session takes comments here: the poll every 15 min picks it up.");
   const n = wakeBox({ comments: null, commentsOff: false });
@@ -1425,7 +1436,7 @@ aok("one Wake button: in every state exactly one of the two buttons shows when a
   await settle();
   assert.deepEqual([x.W.wakeBusy, bar(x), under(x)], [1, BAR_ON, ["", true]], "in flight");
   open(); await done; await settle();
-  assert.deepEqual([bar(x), under(x)], [BAR_OFF, ["Sent, and the agent was woken by a comment.", true]]);
+  assert.deepEqual([bar(x), under(x)], [BAR_OFF, ["Sent. A comment was posted; it wakes a session that listens for comments.", true]]);
 });
 aok("wake bar: no bar while a Send or a wake is in flight", async () => {
   const x = wakeBox({ slowSet: (p) => p.startsWith("responses/") });
@@ -1443,7 +1454,7 @@ aok("wake bar: after a reload the bar comes from the database: a sent batch newe
   const batch = (id, created, status) => ({ id, data: { id, created, itemIds: ["a"], noteIds: [], controlIds: [], controls: {}, answers: { a: { answer: "Yes", note: "", rev: 1 } }, notes: {}, status, handled_at: "" } });
   const wake = (last) => ({ thread: "th-1", updated: "2026-01-01T00:00:00+00:00", mode: "comment", last });
   const D1 = "2026-01-02T00:00:00+00:00", D2 = "2026-01-03T00:00:00+00:00", D3 = "2026-01-04T00:00:00+00:00";
-  const open = async (o) => { const x = wakeBox({ load: true, metaDocs: Object.assign({ "meta/config": Object.assign({ tz: "UTC" }, o.conf || {}) }, o.wake ? { "meta/wake": o.wake } : {}),
+  const open = async (o) => { const x = wakeBox({ load: true, metaDocs: Object.assign({ "meta/config": Object.assign({ tz: "UTC", wake: { mode: "comment" } }, o.conf || {}) }, o.wake ? { "meta/wake": o.wake } : {}),
     cols: { cards: [{ id: "main", data: { cards: [card] } }], batches: o.batches }, commentsP: o.commentsP }); await settle(); return x; };
   const cases = [
     ["a sent batch after the last wake", { wake: wake(D2), batches: [batch("b1", D1, "handled"), batch("b2", D3, "sent")] }, BAR_ON],
@@ -1453,9 +1464,9 @@ aok("wake bar: after a reload the bar comes from the database: a sent batch newe
     ["a sent batch of the same instant as the last wake", { wake: wake("2026-01-04T01:00:00+01:00"), batches: [batch("b2", D3, "sent")] }, BAR_ON],
     ["a handled batch after the last wake", { wake: wake(D2), batches: [batch("b2", D3, "handled")] }, BAR_OFF],
     ["no batch", { wake: wake(D2), batches: [] }, BAR_OFF],
-    ["mode poll", { conf: { wake: { mode: "poll" } }, wake: wake(D2), batches: [batch("b2", D3, "sent")] }, BAR_OFF],
+    ["mode poll", { conf: { wake: { mode: "poll", poll_seconds: 300, poll_limit: 24 } }, wake: wake(D2), batches: [batch("b2", D3, "sent")] }, BAR_OFF],
     ["mode off", { conf: { wake: { mode: "off" } }, batches: [batch("b2", D3, "sent")] }, BAR_OFF],
-    ["mode both", { conf: { wake: { mode: "both" } }, wake: wake(D2), batches: [batch("b2", D3, "sent")] }, BAR_ON],
+    ["mode both", { conf: { wake: { mode: "both", poll_seconds: 900, poll_limit: 32 } }, wake: wake(D2), batches: [batch("b2", D3, "sent")] }, BAR_ON],
     ["a page without the comments capability", { commentsP: Promise.resolve(null), wake: wake(D2), batches: [batch("b2", D3, "sent")] }, BAR_OFF],
   ];
   for (const [name, o, want] of cases) { const x = await open(o); assert.deepEqual(bar(x), want, name); assert.equal(x.comments.sent.length, 0, "a load wakes nobody: " + name); }
@@ -1530,7 +1541,7 @@ aok("wake retry: the next click 8 s after the refusal tries the comment once mor
   delete x.co.reject;
   assert.equal(x.click(9000), true);
   await settle();
-  assert.deepEqual([x.comments.sent.length, bar(x), x.els.wakestate.textContent], [4, BAR_OFF, "Sent, and the agent was woken by a comment."]);
+  assert.deepEqual([x.comments.sent.length, bar(x), x.els.wakestate.textContent], [4, BAR_OFF, "Sent. A comment was posted; it wakes a session that listens for comments."]);
   assert.equal(x.click(9000), false, "nothing waits");
   await settle();
   assert.equal(x.comments.sent.length, 4);
@@ -1611,7 +1622,7 @@ aok("the page wakes only from a click: the wired handlers of Send, Wake, the bar
   document.addEventListener = (type, fn, capture) => { docL.push({ type, fn, capture: capture === true }); };
   let x;
   try {
-    x = wakeBox({ load: true, comments, metaDocs: { "meta/config": { tz: "UTC" } },
+    x = wakeBox({ load: true, comments, metaDocs: { "meta/config": { tz: "UTC", wake: { mode: "comment" } } },
       cols: { cards: [{ id: "main", data: { cards: [card] } }], responses: [{ id: "a", data: { choice: "Yes", note: "", rev: 1, sent: false, updated: NOWS() } }] } });
   } finally { document.addEventListener = wasAdd; }
   x.now = Date.now() + 1000; x.W.clockMs = () => x.now;
@@ -1661,7 +1672,7 @@ aok("the page wakes only from a click: the wired handlers of Send, Wake, the bar
 aok("load: the page starts, reads the board and wakes nobody and sends nothing", async () => {
   const card = { id: "a", title: "A", options: ["Yes", "No"], status: "open", rev: 1, updated: "2026-01-01T00:00:00+00:00" };
   const comments = stubComments();
-  const x = wakeBox({ load: true, comments, metaDocs: { "meta/config": { tz: "UTC" } },
+  const x = wakeBox({ load: true, comments, metaDocs: { "meta/config": { tz: "UTC", wake: { mode: "comment" } } },
     cols: { cards: [{ id: "main", data: { cards: [card] } }], responses: [{ id: "a", data: { choice: "Yes", note: "", rev: 1, sent: false, updated: NOWS() } }] } });
   await settle();
   for (const l of x.later.slice()) if (!l.cleared) l.f();         // every timer the page set while it started fires
