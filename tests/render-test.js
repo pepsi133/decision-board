@@ -440,9 +440,9 @@ ok("the side list shows only with two or more groups that hold a card, and never
 const qids = {}, shown = { groups: null, view: [] };
 const Q = load({ document, DOMParser, navigator: { clipboard: { writeText: () => Promise.resolve() } }, setTimeout: () => 0, window: {},
   cards: new Map(), cardDocs: new Map(), meta: null, launchOn: false, sending: false, dueKey: null, lastDay: "", lastWeek: 0,
-  $: (id) => qids[id] || (qids[id] = new El("div")), fmt: () => "", ready: () => false, saveFilter: () => {}, wakeWaiting: () => false,
+  $: (id) => qids[id] || (qids[id] = new El("div")), fmt: () => "", ready: () => false, saveFilter: () => {},
   renderGuide: () => {}, renderTabs: () => {}, renderArchived: () => {}, renderBlocked: () => {}, renderSide: () => {}, renderNotes: () => {}, renderSync: () => {}, boxReady: () => [], renderPics: () => {}, buildPicRow: () => ({ row: new El("div") }),
-  renderNow: () => {}, agentStatus: null, seenCards: null, markAllSeen: () => {}, seenOne: () => {}, wakeOutcome: "",
+  renderNow: () => {}, agentStatus: null, seenCards: null, markAllSeen: () => {}, seenOne: () => {}, sentNote: "",
   renderGroups: (g) => { shown.groups = g; }, placeCards: () => {}, bringIntoView: (el) => { shown.view.push(el); },
   lingerUntil: new Map(), LINGER_MS: 4000 },
   cut("  function h(tag, attrs)", "  function fmt(s)") + cut("  function set(s)", "  // ---- cards. Every DOM id") +
@@ -717,7 +717,7 @@ ok("card controls: a lingering Undo stands directly after the control that made 
   const was = Q.lingerOf;
   Q.lingerOf = () => "active";
   const next = (el) => el.parentNode.childNodes[el.parentNode.childNodes.indexOf(el) + 1];
-  for (const [at, anchor, row] of [["done", c.gut, c.chead], ["assign", c.assign, c.ctl], ["snooze", c.snzBtn, c.ctl], ["dismiss", c.dismissSw, c.dismissRow], ["close", c.closeSw, c.closeRow]]) {
+  for (const [at, anchor, row] of [["done", c.gut, c.chead], ["snooze", c.snzBtn, c.ctl], ["dismiss", c.dismissSw, c.dismissRow]]) {
     c.undo = { [at]: false }; c.undoAt = at;
     Q.updateCard(c, it);
     assert.equal(c.undoBtn.hidden, false, at);
@@ -732,7 +732,9 @@ ok("card controls: a lingering Undo stands directly after the control that made 
   c.panelOpen = true; Q.updateCard(c, it);
   assert.deepEqual([c.panel.hidden, c.undoBtn.parentNode === c.dismissRow, next(c.dismissSw) === c.undoBtn], [false, true, true]);
   assert.deepEqual(Q.undoAt({ done: true }), "done");
-  assert.deepEqual([Q.undoAt({ assign: "other" }), Q.undoAt({ snooze: "" }), Q.undoAt({ dismiss: true }), Q.undoAt({ tags_on: [] })], ["assign", "snooze", "dismiss", ""]);
+  assert.deepEqual([Q.undoAt({ snooze: "" }), Q.undoAt({ dismiss: true }), Q.undoAt({ tags_on: [] })], ["snooze", "dismiss", ""]);
+  assert.deepEqual([Q.undoAt({ assign: "other" }), Q.undoAt({ close: true })], ["", ""], "an Assign or a Close has no Undo");
+  assert.deepEqual(Array.from(Q.UNDO_AT), ["done", "snooze", "dismiss"], "the anchors are the controls that have an Undo");
   Q.lingerOf = was;
   Q.applyConfig({ tz: "UTC" });
 });
@@ -746,12 +748,12 @@ ok("card controls: keyboard focus around Undo: to the restored control, to the U
   Q.renderGroups = () => Q.updateCard(c, c.it);           // render() reaches this card
   Q.updateCard(c, it);
   const undoBy = (key, at, ctl) => {
-    c.undo = { [at]: at === "assign" ? "" : false }; c.undoAt = at; Q.updateCard(c, it);
+    c.undo = { [at]: false }; c.undoAt = at; Q.updateCard(c, it);
     document.activeElement = c.undoBtn; Q.keyNav = key;
     c.undoBtn.listeners.click();
     return document.activeElement === ctl;
   };
-  for (const [at, ctl] of [["done", c.doneBox], ["assign", c.assign], ["snooze", c.snzBtn], ["dismiss", c.dismissSw]]) {
+  for (const [at, ctl] of [["done", c.doneBox], ["snooze", c.snzBtn], ["dismiss", c.dismissSw]]) {
     assert.equal(undoBy(true, at, ctl), true, "keyboard Undo focuses the control: " + at);
     assert.equal(undoBy(false, at, ctl), false, "a pointer Undo leaves focus alone: " + at);
   }
@@ -809,32 +811,23 @@ ok("a card shows its result line by textContent, hidden without a result", () =>
   Q.fmt = was;
 });
 
-// ---- A third sandbox: Send, the wake comment, the agent strip and the seen marking, against a stub database and a
-// stub comments object. Each box is a fresh page; with load: true it also runs the wiring and the start of the page.
-// Not covered here: the real comments capability (consent prompt, the gesture window, the thread that a resolve
-// leaves), the real database, a phone, the look of the strip, and the order of async replies of a real network.
-function stubComments(o = {}) {
-  const c = { sent: [], asked: 0,
-    anchorFor: (el) => Promise.resolve({ el }),
-    canSendToClaude: () => { c.asked++; return Promise.resolve(o.can || "available"); },
-    sendToClaude: (t) => { c.sent.push(t); const e = o.reject && o.reject(t); return e ? Promise.reject(e) : Promise.resolve({ threadId: o.thread || "th-1" }); } };
-  if (o.noSend) delete c.sendToClaude;
-  return c;
-}
-function wakeBox(o = {}) {
-  const els = {}, later = [], writes = [], deletes = [], slow = [], store = Object.assign({}, o.store || {});
+// ---- A third sandbox: Send, the agent strip and the seen marking, against a stub database. Each box is a fresh page;
+// with load: true it also runs the wiring and the start of the page.
+// Not covered here: the real database, a phone, the look of the strip, and the order of async replies of a real network.
+function pageBox(o = {}) {
+  const els = {}, later = [], writes = [], deletes = [], slow = [], store = Object.assign({}, o.store || {}), opened = [], used = [];
   const docSnap = (p) => { const d = (o.metaDocs || {})[p]; return { exists: !!d, data: () => d }; };
   const colSnap = (c) => ({ docs: ((o.cols || {})[c] || []).map((x) => ({ id: x.id, exists: true, data: () => x.data })) });
   const db = {
-    doc: (p) => ({
+    doc: (p) => (opened.push(p), {
       set: (d) => { writes.push([p, JSON.parse(JSON.stringify(d))]); if (o.slowSet && o.slowSet(p)) return new Promise((done) => slow.push(done)); return o.failSet && o.failSet(p) ? Promise.reject({ code: "refused", message: "no" }) : Promise.resolve(); },
       update: (d) => { writes.push([p, d]); return Promise.resolve(); }, delete: () => { deletes.push(p); return Promise.resolve(); },
       get: () => Promise.resolve(docSnap(p)),
       onSnapshot: (fn, err) => { if (o.configFails && p === "meta/config") err({ code: "refused", message: "no" }); else if (!(o.configNever && p === "meta/config")) fn(docSnap(p)); return () => {}; } }),
     collection: (c) => ({ get: () => Promise.resolve(colSnap(c)), onSnapshot: (fn) => { fn(colSnap(c)); return () => {}; } }),
   };
-  const comments = o.comments === undefined ? stubComments() : o.comments;
-  const win = o.load ? { addEventListener() {}, claude: { use: (n) => (n === "db" ? Promise.resolve(db) : o.commentsP || Promise.resolve(comments)) } } : {};
+  // The capabilities the page asks for are recorded: the database, and the optional assets. Any other name is a failure of the test.
+  const win = o.load ? { addEventListener() {}, claude: { use: (n) => { used.push(n); return n === "db" ? Promise.resolve(db) : Promise.resolve(null); } } } : {};
   const W = load({ document, DOMParser, navigator: { clipboard: { writeText: () => Promise.resolve() } }, window: win,
     setTimeout: (f, ms) => { later.push({ f, ms, cleared: false }); return later.length; }, clearTimeout: (i) => { if (later[i - 1]) later[i - 1].cleared = true; },
     setInterval: () => 0, requestAnimationFrame: () => 0,
@@ -843,7 +836,7 @@ function wakeBox(o = {}) {
     $: (id) => els[id] || (els[id] = new El("div")), fmt: (x) => (x ? "T(" + x + ")" : ""), ready: () => true, saveFilter: () => {},
     renderGuide: () => {}, renderTabs: () => {}, renderArchived: () => {}, renderBlocked: () => {}, renderSide: () => {}, renderNotes: () => {}, renderSync: () => {},
     renderGroups: () => {}, placeCards: () => {}, bringIntoView: () => {}, copyText: () => {}, lingerUntil: new Map(), LINGER_MS: 4000,
-    db: o.load ? null : db, comments: o.load ? null : comments, commentsOff: !!o.commentsOff, wakeDoc: null, wakeOutcome: "", wakePress: false, wakeTimer: 0,
+    db: o.load ? null : db,
     agentStatus: null, seenCards: null, nowKey: null, CKEY: "decision-board-cards-seen-v1",
     timers: new Map(), inflight: new Map(), chains: new Map(), lastDoc: new Map(), totalInflight: 0, lastSaved: "", cardSeq: 0, noteItem: "", rid: () => "abcd",
     buildPicRow: () => ({ row: new El("div") }), wirePictures: () => {}, notePic: null },
@@ -853,32 +846,23 @@ function wakeBox(o = {}) {
     cut('  // "Due today": a link per card', "  // Scroll an element to just below") +
     cut("  function saveCardsSeen()", "  function showMsg(t)") + cut("  function showMsg(t)", "  // ---- pure: start") +
     cut("  var raf = 0;", "  // ---- reads.") + (o.load ? "" : cut("  var KIND = { cards:", "  var COLS = [")) + (o.realReady ? cut("  function ready()", "  function render() {") + cut('  // The one write of the page to "guides"', "  function renderNotes()") + cut("  function renderSync()", "  var raf = 0;") + cut("  function applyConfigDoc(d)", "  function applyStatus(d)") : "") + (o.load ? cut("  // ---- reads.", "})();") : ""));
-  return { W, els, later, writes, deletes, slow, store, comments, db };
+  return { W, els, later, writes, deletes, slow, store, opened, used, db };
 }
 const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
 const NOWS = () => new Date().toISOString().slice(0, 19) + "+00:00";
 // One unsent answer on card a; the page has loaded.
 function answered(x, o) {
   Object.assign(x.W.loaded, { items: true, responses: true, notes: true, config: true });
-  // The default wake mode is off; these tests are about the comment, so their board asks for it unless the test says otherwise.
-  x.W.applyConfig(Object.assign({ tz: "UTC", wake: { mode: "comment" } }, o || {}));
+  x.W.applyConfig(Object.assign({ tz: "UTC" }, o || {}));
   x.W.items.set("a", x.W.coerce("item", { id: "a", title: "A", options: ["Yes", "No"], status: "open", rev: 1, updated: "2026-01-01T00:00:00+00:00" }));
   x.W.resp.set("a", Object.assign(x.W.coerce("response", { choice: "Yes", note: "", rev: 1, sent: false, updated: NOWS() }), { itemId: "a" }));
 }
-const WAKE = "Board bell for the terminal session that owns this board. Nothing to do here: do not reply, do not read or change the board.";
-// The bar at the top: [on, its button hidden, its line]. While it shows, the old Wake button and the line under Send are away.
-// The line of the bar starts with OWED and then names the remedy; barText gives the whole line.
-const OWED = "Saved. The agent does not know yet";
-const barText = (x) => { x.W.render(); return x.els.waketext.textContent; };
-const bar = (x) => { const t = barText(x); return [x.els.wakebar.classList.contains("on"), x.els.waketop.hidden, t.replace(/^Not sent yet(, \d+ tries)?\. /, "").startsWith(OWED + ": ") || t.includes(OWED + ". ") ? OWED : t]; };
-const BAR_ON = [true, false, OWED], BAR_OFF = [false, true, ""];
-const under = (x) => { x.W.render(); return [x.els.wakestate.textContent, x.els.wake.hidden]; };
 const tests = [];
 // A snapshot of the notes collection that holds the note documents ds.
 const noteSnap = (...ds) => ({ docs: ds.map((d) => ({ id: d.id, exists: true, data: () => d })) });
 const aok = (name, fn) => tests.push([name, fn]);
 aok("Keep as a note: one tap writes one note about the card and no response; a second tap removes it; nothing is written before the config", async () => {
-  const x = wakeBox(), W = x.W;
+  const x = pageBox(), W = x.W;
   Object.assign(W.loaded, { items: true, responses: true, notes: true, config: false });
   W.applyConfig({ tz: "UTC" });
   const title = "<img src=x onerror=alert(1)> Read the report";
@@ -904,7 +888,7 @@ aok("Keep as a note: one tap writes one note about the card and no response; a s
   W.keepNote("i"); await settle();
   assert.deepEqual([x.writes.length, x.deletes], [1, [p]]);
   // A refused write says so.
-  const y = wakeBox({ failSet: (q) => q.startsWith("notes/") });
+  const y = pageBox({ failSet: (q) => q.startsWith("notes/") });
   Object.assign(y.W.loaded, { items: true, responses: true, notes: true, config: true });
   y.W.applyConfig({ tz: "UTC" });
   y.W.items.set("i", y.W.coerce("item", { id: "i", title: "T" }));
@@ -914,7 +898,7 @@ aok("Keep as a note: one tap writes one note about the card and no response; a s
   assert.equal(y.writes.length, 2, "after a failed write a new tap tries again");
 });
 aok("Keep as a note: a tap never removes a note that the operator typed, also one that starts with the words of a kept note", async () => {
-  const x = wakeBox(), W = x.W;
+  const x = pageBox(), W = x.W;
   Object.assign(W.loaded, { items: true, responses: true, notes: true, config: true });
   W.applyConfig({ tz: "UTC" });
   W.items.set("i", W.coerce("item", { id: "i", title: "T" }));
@@ -940,7 +924,7 @@ aok("Keep as a note: a tap never removes a note that the operator typed, also on
   assert.deepEqual(JSON.parse(JSON.stringify(W.batchDoc("b1", "2026-01-01T00:00:00+00:00", { n: [W.notes.get(kept.id)] }).notes)), { [kept.id]: { text: "Keep as a note: T", item: "i" } });
 });
 aok("Keep as a note: a tap between the end of a slow write and its snapshot adds no second note", async () => {
-  const x = wakeBox({ slowSet: (q) => q.startsWith("notes/") }), W = x.W;
+  const x = pageBox({ slowSet: (q) => q.startsWith("notes/") }), W = x.W;
   Object.assign(W.loaded, { items: true, responses: true, notes: true, config: true });
   W.applyConfig({ tz: "UTC" });
   W.items.set("i", W.coerce("item", { id: "i", title: "T" }));
@@ -968,7 +952,7 @@ aok("Keep as a note: a tap between the end of a slow write and its snapshot adds
   assert.deepEqual([x.writes.length, x.deletes.length], [2, 2], "the tap is the undo, with the write still open");
 });
 aok("Keep as a note: a note that is removed before the page saw it frees the button with the next live snapshot after the write", async () => {
-  const x = wakeBox({ slowSet: (q) => q.startsWith("notes/") }), W = x.W;
+  const x = pageBox({ slowSet: (q) => q.startsWith("notes/") }), W = x.W;
   Object.assign(W.loaded, { items: true, responses: true, notes: true, config: true });
   W.applyConfig({ tz: "UTC" });
   W.items.set("i", W.coerce("item", { id: "i", title: "T" }));
@@ -988,704 +972,89 @@ aok("Keep as a note: a note that is removed before the page saw it frees the but
   assert.deepEqual([x.writes.length, x.deletes.length], [2, 0], "the button works again: the tap adds a note");
   assert.equal(x.writes[1][1].kept, true);
 });
-aok("wake: with no wake in the config (the default is off) Send posts no comment and tells the operator to tell the agent; the text of a wake is a bell with no instruction to act on", async () => {
-  const x = wakeBox();
-  answered(x, { wake: {} });
-  x.W.send(); await settle();
-  assert.ok(x.writes.some(([p]) => p.startsWith("batches/")), "the batch went out");
-  assert.equal(x.comments.sent.length, 0);
-  assert.equal(x.W.wakeNotice(x.W.wakePlan({}), "none"), "Sent. Tell the agent to read the board.");
-  assert.ok(!/read the (decision )?board|answers were sent/i.test(x.W.WAKE_TEXT.replace(/do not read or change the board/, "")), "no instruction to read");
-  assert.ok(/do not reply, do not read or change the board/.test(x.W.WAKE_TEXT) && /terminal session that owns this board/.test(x.W.WAKE_TEXT));
-});
-aok("wake: Send posts exactly WAKE_TEXT on a new thread, saves the thread to meta/wake, and the next wake reuses it", async () => {
-  const x = wakeBox();
+aok("send: Send saves the batch and posts no comment; the line under Send says to tell the agent in chat, and clears after 30 s", async () => {
+  const x = pageBox();
   answered(x);
-  x.W.send(); await settle();
-  assert.ok(x.writes.some(([p]) => p.startsWith("batches/")), "the batch went out");
-  assert.equal(x.comments.sent.length, 1);
-  assert.deepEqual(Object.keys(x.comments.sent[0]).sort(), ["anchor", "text"]);
-  assert.equal(x.comments.sent[0].text, WAKE);
-  assert.equal(x.comments.sent[0].anchor.el, x.els.send, "the anchor of the Send button");
-  const mw = x.writes.filter(([p]) => p === "meta/wake");
-  assert.deepEqual(mw.map(([, d]) => d.thread), ["th-1"]);
-  assert.equal(x.W.wakeOutcome, "sent");
-  x.W.wakeDoc = x.W.coerce("wake", mw[0][1]);
-  assert.equal(await x.W.wakeAgent(x.W.wakeAnchor()), "sent");
-  assert.deepEqual(JSON.parse(JSON.stringify(x.comments.sent[1])), { threadId: "th-1", text: WAKE });
-  const mw2 = x.writes.filter(([p]) => p === "meta/wake");
-  assert.equal(mw2.length, 2, "every wake records its time");
-  assert.deepEqual([mw2[1][1].thread, mw2[1][1].mode, mw2[1][1].updated, typeof mw2[1][1].last], ["th-1", "comment", mw[0][1].updated, "string"], "the same thread keeps its creation time; mode and last are recorded");
-  assert.equal(mw[0][1].mode, "comment");
-  const y = wakeBox({ comments: stubComments({ thread: "th-2", reject: (t) => (t.threadId ? { code: "not_found" } : null) }) });
-  answered(y);
-  y.W.wakeDoc = y.W.coerce("wake", { thread: "gone", updated: "" });
-  assert.equal(await y.W.wakeAgent(y.W.wakeAnchor()), "sent");
-  assert.deepEqual(y.comments.sent.map((t) => t.threadId || "anchor"), ["gone", "anchor"]);
-  assert.deepEqual(y.writes.filter(([p]) => p === "meta/wake").map(([, d]) => d.thread), ["th-2"]);
-});
-aok("wake: a failed meta/wake write says the thread was not saved on a new thread, and the wake time was not saved on a saved one", async () => {
-  const x = wakeBox({ failSet: (p) => p === "meta/wake" });
-  answered(x);
-  assert.equal(await x.W.wakeAgent(x.W.wakeAnchor()), "sent_unsaved");
-  x.W.wakeDoc = x.W.coerce("wake", { thread: "th-1", updated: "2026-01-01T00:00:00+00:00" });
-  assert.equal(await x.W.wakeAgent(x.W.wakeAnchor()), "sent_time_unsaved");
-  x.W.setWakeOutcome("sent_time_unsaved"); x.W.render();
-  assert.equal(x.els.wakestate.textContent, "Sent. A comment was posted; it wakes a session that listens for comments. The wake time was not saved.");
-});
-aok("wake: a Send that fails at the mark stage still wakes; one that fails at the batch or sends nothing does not", async () => {
-  let x = wakeBox({ failSet: (p) => p.startsWith("responses/") });
-  answered(x);
-  x.W.send(); await settle();
-  assert.equal(x.comments.sent.length, 1);
-  assert.equal(x.W.wakeOutcome, "mark_sent");
   x.W.render();
-  assert.equal(x.els.wakestate.textContent, "Sent, but some answers were not marked sent. A comment was posted; it wakes a session that listens for comments.");
-  x = wakeBox({ failSet: (p) => p.startsWith("batches/") });
+  assert.equal(x.els.sentnote.textContent, "", "no line before a Send");
+  x.W.send(); await settle();
+  assert.ok(x.writes.some(([p]) => p.startsWith("batches/")), "the batch went out");
+  assert.deepEqual(x.writes.filter(([p]) => p.startsWith("meta/")), [], "no meta document is written: the thread of a comment is gone");
+  assert.equal(x.opened.includes("meta/wake"), false, "the page does not open meta/wake");
+  x.W.render();
+  assert.equal(x.els.sentnote.textContent, "Saved. Tell the agent in chat to read the board.");
+  const timers = x.later.filter((l) => l.ms === 30000 && !l.cleared);
+  assert.equal(timers.length, 1, "one timer clears the line");
+  timers[0].f(); x.W.render();
+  assert.equal(x.els.sentnote.textContent, "");
+});
+aok("send: in poll mode the line under Send names the poll, and a second Send restarts the 30 s timer", async () => {
+  const x = pageBox();
+  answered(x, { wake: { mode: "poll", poll_seconds: 300, poll_limit: 24 } });
+  x.W.send(); await settle();
+  x.W.render();
+  assert.equal(x.els.sentnote.textContent, "Saved. The watcher picks it up within 5 min.");
+  x.W.resp.set("a", Object.assign(x.W.coerce("response", { choice: "No", note: "", rev: 1, sent: false, updated: NOWS() }), { itemId: "a" }));
+  x.W.send(); await settle();
+  const t = x.later.filter((l) => l.ms === 30000);
+  assert.deepEqual(t.map((l) => l.cleared), [true, false], "the first timer is cleared, the second runs");
+  assert.equal(x.writes.filter(([p]) => p.startsWith("batches/")).length, 2);
+});
+aok("send: a stored comment or both mode reads as off: the page posts nothing and says to tell the agent", async () => {
+  for (const mode of ["comment", "both"]) {
+    const x = pageBox();
+    answered(x, { wake: { mode, poll_seconds: 900, poll_limit: 32 } });
+    assert.equal(x.W.cfg.wake.mode, "off", mode);
+    x.W.send(); await settle();
+    x.W.render();
+    assert.equal(x.els.sentnote.textContent, "Saved. Tell the agent in chat to read the board.", mode);
+    assert.deepEqual(x.writes.filter(([p]) => p.startsWith("meta/")), [], mode);
+  }
+});
+aok("send: a Send that fails at the mark stage says so and still says to tell the agent; one that fails at the batch, or sends nothing, shows no line", async () => {
+  let x = pageBox({ failSet: (p) => p.startsWith("responses/") });
   answered(x);
   x.W.send(); await settle();
-  assert.deepEqual([x.comments.sent.length, x.W.wakeOutcome], [0, ""]);
-  x = wakeBox();
+  x.W.render();
+  assert.match(x.els.msg.textContent, /^Batch b\S+ went out, but some answers were not marked sent: /);
+  assert.equal(x.els.sentnote.textContent, "Saved. Tell the agent in chat to read the board.");
+  x = pageBox({ failSet: (p) => p.startsWith("batches/") });
+  answered(x);
+  x.W.send(); await settle();
+  x.W.render();
+  assert.match(x.els.msg.textContent, /^Send failed, nothing went out: /);
+  assert.equal(x.els.sentnote.textContent, "");
+  x = pageBox();
   answered(x);
   x.W.resp.clear();
   x.W.send(); await settle();
-  assert.deepEqual([x.comments.sent.length, x.comments.asked, x.W.wakeOutcome], [0, 0, ""], "nothing to send wakes nobody");
-});
-aok("wake: each outcome shows its notice and the Wake button only where a tap can help; a plain notice clears after 30 s", async () => {
-  // The last column: the bar at the top shows, so it carries the one Wake button and the one message.
-  const cases = [
-    [{ can: "no_session" }, { wake: { mode: "both", poll_seconds: 900, poll_limit: 32 } }, "Sent. No agent session takes comments here; the poll every 15 min picks it up.", true, false, true],
-    [{ reject: () => ({ code: "claude_unavailable" }) }, {}, "Sent. The wake comment did not go out. Click outside the board, wait a few seconds, then tap Wake the agent.", false, false, true],
-    [{ reject: () => ({ code: "consent_required" }) }, {}, "Sent. Allow comments from this page, then tap Wake the agent.", false, false, true],
-    [{ reject: () => ({ code: "rate_limited" }) }, {}, "Sent. Too many wakes just now; tap Wake the agent in a minute.", false, false, true],
-    [{ reject: () => ({ code: "forbidden" }) }, { wake: { mode: "both", poll_seconds: 900, poll_limit: 32 } }, "Sent. No agent session takes comments here; the poll every 15 min picks it up.", true, false, true],
-    [{ noSend: true }, { wake: { mode: "both", poll_seconds: 900, poll_limit: 32 } }, "Sent. No agent session takes comments here; the poll every 15 min picks it up.", true],
-    [{ can: "writers_only" }, { wake: { mode: "comment" } }, "Sent. No agent session takes comments here; tell the agent to read the board.", true, false, true],
-    [{}, { wake: { mode: "poll", poll_seconds: 300, poll_limit: 24 } }, "Sent. The watcher picks it up within 5 min.", true],
-    [{}, { wake: { mode: "off" } }, "Sent. Tell the agent to read the board.", true],
-    [null, { wake: { mode: "both", poll_seconds: 900, poll_limit: 32 } }, "Sent. This page cannot post comments: ask the agent to republish it. The poll every 15 min picks it up.", true, true],
-    [null, {}, "Sent. The wake is not ready yet: tap Wake in a moment.", false, false, true],
-    [{}, {}, "Sent. A comment was posted; it wakes a session that listens for comments.", true],
-  ];
-  for (const [co, conf, text, hidden, off, owed] of cases) {
-    const x = wakeBox({ comments: co ? stubComments(co) : null, commentsOff: off });
-    answered(x, conf);
-    x.W.send(); await settle();
-    assert.equal(x.W.wakeNotice(x.W.cfg.wake, x.W.wakeOutcome, x.W.wakePress), text, "the notice of the outcome: " + JSON.stringify([co, conf]));
-    assert.deepEqual([bar(x), under(x)], owed ? [BAR_ON, ["", true]] : [BAR_OFF, [text, hidden]], JSON.stringify([co, conf]));
-    const t = x.later.filter((l) => l.ms === 30000);
-    assert.equal(t.length, hidden ? 1 : 0, "a timer only for a plain notice: " + text);
-    if (conf.wake && conf.wake.mode !== "comment" && conf.wake.mode !== "both" && co) assert.equal(co && x.comments.sent.length, 0, "no comment in mode " + conf.wake.mode);
-    if (hidden) { t[0].f(); x.W.render(); assert.deepEqual([x.W.wakeOutcome, x.els.wakestate.textContent], ["", ""], "cleared after 30 s"); }
-  }
-  const x = wakeBox();
-  answered(x);
-  x.W.setWakeOutcome("sent"); x.W.setWakeOutcome("gesture");
-  assert.equal(x.later.filter((l) => l.ms === 30000)[0].cleared, true, "a new outcome clears the old timer");
-});
-aok("wake: a refused press on Wake says no Sent, names the remedy and keeps the button; a later Send says Sent again", async () => {
-  const tap = (x) => x.W.wakeAgent(x.W.wakeAnchor()).then((o) => x.W.setWakeOutcome(o, true));   // what the #wake click does
-  const lines = {
-    claude_unavailable: ["Sent. The wake comment did not go out. Click outside the board, wait a few seconds, then tap Wake the agent.",
-      "The wake comment did not go out. Click outside the board, wait a few seconds, then tap Wake the agent again."],
-    consent_required: ["Sent. Allow comments from this page, then tap Wake the agent.", "Allow comments from this page, then tap Wake the agent."],
-    rate_limited: ["Sent. Too many wakes just now; tap Wake the agent in a minute.", "Too many wakes just now; tap Wake the agent in a minute."],
-  };
-  for (const code of Object.keys(lines)) {
-    // No batch waits: the bar is away, so the old button and the line under Send carry the press.
-    const x = wakeBox({ comments: stubComments({ reject: () => ({ code }) }) });
-    answered(x);
-    x.W.resp.clear();
-    await tap(x); await settle();
-    assert.deepEqual([bar(x), under(x)], [BAR_OFF, [lines[code][1], false]], code + " after Wake");
-    assert.equal(x.later.filter((l) => l.ms === 30000).length, 0, "the notice stays until the next press: " + code);
-    assert.ok(!/\d/.test(lines[code][1]), "no number of seconds");
-    x.W.sentOutcome(x.W.wakeOutcome);
-    assert.deepEqual(under(x), [lines[code][0], false], code + ": a Send after a Wake press says Sent again");
-    // A batch waits: the bar carries the button, after the Send and after a refused press.
-    const y = wakeBox({ comments: stubComments({ reject: () => ({ code }) }) });
-    answered(y);
-    y.W.send(); await settle();
-    assert.deepEqual([bar(y), under(y), y.W.wakeNotice(y.W.cfg.wake, y.W.wakeOutcome, y.W.wakePress)], [BAR_ON, ["", true], lines[code][0]], code + " after Send");
-    await tap(y); await settle();
-    assert.deepEqual([bar(y), under(y), y.W.wakeNotice(y.W.cfg.wake, y.W.wakeOutcome, y.W.wakePress)], [BAR_ON, ["", true], lines[code][1]], code + " after Wake");
-  }
-});
-aok("wake: a tap before the comments capability resolved says Not ready yet and keeps the Wake button; once it resolved absent the old texts apply", async () => {
-  const tap = (x) => x.W.wakeAgent(x.W.wakeAnchor()).then((o) => x.W.setWakeOutcome(o, true));   // what the #wake click does
-  for (const mode of ["both", "comment"]) {
-    const x = wakeBox({ comments: null, commentsOff: false });
-    answered(x, { wake: Object.assign({ mode }, mode === "both" ? { poll_seconds: 900, poll_limit: 32 } : {}) });
-    await tap(x); await settle();
-    x.W.render();
-    assert.deepEqual([x.W.wakeOutcome, x.els.wakestate.textContent, x.els.wake.hidden], ["not_ready", "Not ready yet. Try again in a moment.", false], mode);
-    assert.equal(x.later.filter((l) => l.ms === 30000).length, 0, "the notice stays until the next press");
-    x.W.commentsOff = true;                          // the capability resolved: absent
-    await tap(x); await settle();
-    x.W.render();
-    assert.equal(x.W.wakeOutcome, "no_capability");
-    assert.equal(x.els.wakestate.textContent, mode === "both"
-      ? "Sent. This page cannot post comments: ask the agent to republish it. The poll every 15 min picks it up."
-      : "Sent. This page cannot post comments: ask the agent to republish it, and to read the board.");
-    assert.equal(x.els.wake.hidden, true);
-  }
-});
-aok("wake: a Send before the comments capability resolved says it was sent; 30 s after the start it counts as absent until it resolves; a late capability is adopted", async () => {
-  const card = { id: "a", title: "A", options: ["Yes", "No"], status: "open", rev: 1, updated: "2026-01-01T00:00:00+00:00" };
-  let resolve;
-  const commentsP = new Promise((r) => { resolve = r; });
-  const x = wakeBox({ load: true, commentsP, metaDocs: { "meta/config": { tz: "UTC", wake: { mode: "comment" } } },
-    cols: { cards: [{ id: "main", data: { cards: [card] } }], responses: [{ id: "a", data: { choice: "Yes", note: "", rev: 1, sent: false, updated: NOWS() } }] } });
-  await settle();
-  const bound = x.later.filter((l) => l.ms === 30000 && !l.cleared);
-  assert.equal(bound.length, 1, "one 30 s bound set at the start");
-  x.W.send(); await settle();
   x.W.render();
-  assert.ok(x.writes.some(([p]) => p.startsWith("batches/")), "the batch went out");
-  assert.deepEqual([x.W.wakeOutcome, x.els.wakestate.textContent, x.els.wake.hidden, bar(x)], ["not_ready_sent", "", true, BAR_ON], "the bar carries the Wake button");
-  bound[0].f();                                         // 30 s after the start, still unresolved
-  x.W.render();
-  assert.deepEqual(bar(x), BAR_OFF);
-  assert.deepEqual([x.W.commentsOff, x.W.wakeOutcome, x.els.wakestate.textContent, x.els.wake.hidden],
-    [true, "no_capability", "Sent. This page cannot post comments: ask the agent to republish it, and to read the board.", true]);
-  const late = stubComments();
-  resolve(late); await settle();                       // resolves at 31 s: adopted
-  assert.equal(x.W.comments, late, "a late capability is adopted");
-  assert.equal(late.sent.length, 0, "adopting it wakes nobody");
-  x.W.resp.set("a", Object.assign(x.W.coerce("response", { choice: "No", note: "", rev: 1, sent: false, updated: NOWS() }), { itemId: "a" }));
-  x.W.send(); await settle();
-  x.W.render();
-  assert.equal(late.sent.length, 1, "the next Send wakes once");
-  assert.deepEqual([x.W.wakeOutcome, x.els.wakestate.textContent, x.els.wake.hidden], ["sent", "Sent. A comment was posted; it wakes a session that listens for comments.", true]);
-  // A capability that resolves to null stays absent.
-  const y = wakeBox({ load: true, commentsP: Promise.resolve(null), metaDocs: { "meta/config": { tz: "UTC", wake: { mode: "comment" } } } });
-  await settle();
-  assert.deepEqual([y.W.comments, y.W.commentsOff], [null, true]);
-  assert.equal(await y.W.wakeAgent(y.W.wakeAnchor()), "no_capability");
+  assert.deepEqual([x.writes.length, x.els.sentnote.textContent], [0, ""], "nothing to send, nothing said");
 });
-// ---- The bar at the top for "answers saved, agent not woken": the Wake button and one line.
-const batchSnap = (x, status) => ({ docs: x.writes.filter(([p]) => p.startsWith("batches/")).map(([p, d]) => ({ id: p.slice(8), exists: true, data: () => Object.assign({}, d, { status }) })) });
-aok("wake bar: a Send whose wake comment did not go out shows the bar; it stays over renders, timers and a refused press; a Wake press that goes out clears it", async () => {
-  const refusals = [{ reject: () => ({ code: "claude_unavailable" }) }, { reject: () => ({ code: "consent_required" }) }, { reject: () => ({ code: "rate_limited" }) },
-    { reject: () => ({ code: "forbidden" }) }, { reject: () => ({ code: "other" }) }, { can: "no_session" }, { can: "writers_only" }];
-  for (const r of refusals) {
-    const co = Object.assign({}, r), name = JSON.stringify(r.can || r.reject().code);
-    const x = wakeBox({ comments: stubComments(co) });
-    const tap = () => x.W.wakeAgent(x.W.wakeAnchor()).then((o) => x.W.setWakeOutcome(o, true));   // what a Wake click does
-    answered(x);
-    assert.deepEqual(bar(x), BAR_OFF, "before a Send: " + name);
-    x.W.send(); await settle();
-    assert.ok(x.writes.some(([p]) => p.startsWith("batches/")), "the batch went out");
-    assert.deepEqual([bar(x), under(x)], [BAR_ON, ["", true]], "after the Send, one button and one message: " + name);
-    for (const l of x.later.slice()) if (!l.cleared) l.f();        // every timer fires, also the 30 s end of a plain notice
-    await settle();
-    assert.deepEqual(bar(x), BAR_ON, "after the timers: " + name);
-    await tap(); await settle();
-    assert.deepEqual([bar(x), under(x)], [BAR_ON, ["", true]], "after a refused press: " + name);
-    delete co.reject; delete co.can;                                // the platform takes the comment now
-    await tap(); await settle();
-    assert.deepEqual(bar(x), BAR_OFF, "after a press that went out: " + name);
-    assert.deepEqual(under(x), ["Sent. A comment was posted; it wakes a session that listens for comments.", true], "the old line is back: " + name);
-    assert.deepEqual(bar(x), BAR_OFF, "it stays away: " + name);
-  }
-});
-aok("wake bar: not shown when the comment went out, when nothing was sent, when the batch failed, in a mode without comments, or when the page cannot post comments", async () => {
-  const quiet = [[{}, {}, {}], [{}, {}, { failSet: (p) => p.startsWith("batches/") }], [{ reject: () => ({ code: "claude_unavailable" }) }, { wake: { mode: "poll", poll_seconds: 300, poll_limit: 24 } }, {}],
-    [{ reject: () => ({ code: "claude_unavailable" }) }, { wake: { mode: "off" } }, {}], [{ noSend: true }, {}, {}], [null, {}, { commentsOff: true }]];
-  for (const [co, conf, box] of quiet) {
-    const x = wakeBox(Object.assign({ comments: co ? stubComments(co) : null }, box));
-    answered(x, conf);
-    x.W.send(); await settle();
-    assert.deepEqual(bar(x), BAR_OFF, JSON.stringify([co, conf, Object.keys(box)]));
-  }
-  const n = wakeBox({ comments: stubComments({ reject: () => ({ code: "claude_unavailable" }) }) });
-  answered(n);
-  n.W.resp.clear();
-  n.W.send(); await settle();
-  assert.deepEqual(bar(n), BAR_OFF, "nothing to send");
-  await n.W.wakeAgent(n.W.wakeAnchor()).then((o) => n.W.setWakeOutcome(o, true)); await settle();
-  assert.deepEqual([bar(n), n.els.wake.hidden], [BAR_OFF, false], "a refused Wake press with no batch waiting shows no bar");
-  // A Send before the comments capability resolved: the bar shows, and goes when the capability resolves absent.
-  const y = wakeBox({ comments: null, commentsOff: false });
-  answered(y);
-  y.W.send(); await settle();
-  assert.deepEqual([y.W.wakeOutcome, bar(y)], ["not_ready_sent", BAR_ON]);
-  y.W.commentsLate();
-  assert.deepEqual(bar(y), BAR_OFF, "a page that cannot post comments offers no Wake");
-  // A Send that fails at the mark stage and whose wake is refused: the batch is there, so the bar shows.
-  const m = wakeBox({ failSet: (p) => p.startsWith("responses/"), comments: stubComments({ reject: () => ({ code: "claude_unavailable" }) }) });
-  answered(m);
-  m.W.send(); await settle();
-  assert.deepEqual(bar(m), BAR_ON);
-});
-aok("wake bar: it goes when the agent handles the waiting batch, or when the batch leaves the database", async () => {
-  const mk = async () => { const x = wakeBox({ comments: stubComments({ reject: () => ({ code: "claude_unavailable" }) }) }); answered(x); x.W.send(); await settle(); return x; };
-  const x = await mk();
-  x.W.applySnap(x.W.batches, { docs: [] }, "batches", false);
-  assert.deepEqual(bar(x), BAR_ON, "a snapshot from before the batch changes nothing");
-  x.W.applySnap(x.W.batches, batchSnap(x, "sent"), "batches", false);
-  assert.deepEqual(bar(x), BAR_ON, "the batch is in the database, not handled");
-  x.W.applySnap(x.W.batches, batchSnap(x, "handled"), "batches", false);
-  assert.deepEqual(bar(x), BAR_OFF, "handled");
-  x.W.applySnap(x.W.batches, batchSnap(x, "sent"), "batches", false);
-  assert.deepEqual(bar(x), BAR_OFF, "a late copy does not bring it back in this box, where meta/wake was never read");
-  const y = await mk();
-  y.W.applySnap(y.W.batches, batchSnap(y, "sent"), "batches", false);
-  assert.deepEqual(bar(y), BAR_ON);
-  // A late answer of a get that is older than the batch: the bar stays, and the page still holds the batch.
-  y.W.applySnap(y.W.batches, { docs: [] }, "batches", true);
-  assert.deepEqual([bar(y), y.W.batches.size], [BAR_ON, 1], "a late get without the batch removes nothing");
-  y.W.applySnap(y.W.batches, { docs: [] }, "batches", false);
-  assert.deepEqual(bar(y), BAR_OFF, "the batch was seen in a live snapshot and is gone in a later one");
-  // A get showed the batch, and a live snapshot from before the batch follows: the batch was never seen live.
-  const g = await mk();
-  g.W.applySnap(g.W.batches, batchSnap(g, "sent"), "batches", true);
-  g.W.applySnap(g.W.batches, { docs: [] }, "batches", false);
-  assert.deepEqual(bar(g), BAR_ON, "only a live snapshot marks a batch as seen");
-  // A get that shows the batch as handled ends the bar: handled does not go back.
-  g.W.applySnap(g.W.batches, batchSnap(g, "handled"), "batches", true);
-  assert.deepEqual(bar(g), BAR_OFF);
-  // Two Sends: the bar stays while one of the two waits.
-  const z = await mk();
-  z.W.resp.set("a", Object.assign(z.W.coerce("response", { choice: "No", note: "", rev: 1, sent: false, updated: NOWS() }), { itemId: "a" }));
-  z.W.rid = () => "efgh";
-  z.W.send(); await settle();
-  const two = batchSnap(z, "sent");
-  assert.equal(two.docs.length, 2);
-  z.W.applySnap(z.W.batches, { docs: [{ id: two.docs[0].id, exists: true, data: () => Object.assign(two.docs[0].data(), { status: "handled" }) }, two.docs[1]] }, "batches", false);
-  assert.deepEqual(bar(z), BAR_ON);
-  z.W.applySnap(z.W.batches, batchSnap(z, "handled"), "batches", false);
-  assert.deepEqual(bar(z), BAR_OFF);
-});
-// The wake of another device ends the bar only when this page sees meta/wake.last change after it wrote the batch.
-const REFUSE = () => ({ reject: () => ({ code: "claude_unavailable" }) });
-const wakeSnap = (last) => ({ exists: true, data: () => ({ thread: "th-9", updated: "2026-01-01T00:00:00+00:00", mode: "comment", last }) });
-const clocked = (o) => { const x = wakeBox(Object.assign({ comments: stubComments(REFUSE()) }, o || {})); x.now = Date.UTC(2026, 1, 1, 12, 0, 0); x.W.clockMs = () => x.now; return x; };
-const again = async (x) => { x.now += 60000;
-  x.W.resp.set("a", Object.assign(x.W.coerce("response", { choice: "No", note: "", rev: 1, sent: false, updated: x.W.nowStamp() }), { itemId: "a" }));
-  x.W.rid = () => "efgh"; x.W.send(); await settle(); };
-aok("wake bar: it goes when the page sees the wake of another device after its Send, and comes back for a later Send", async () => {
-  const mk = async () => { const x = clocked(); answered(x); x.W.send(); await settle(); return x; };
-  // The batches collection has not shown the batch yet: the page wrote it, so it knows it.
-  const x = await mk();
-  assert.equal(x.writes.filter(([p]) => p.startsWith("batches/"))[0][1].created, "2026-02-01T12:00:00.000+00:00");
-  assert.deepEqual(bar(x), BAR_ON);
-  x.W.applyWake(wakeSnap("2026-02-01T11:59:59+00:00"));
-  assert.deepEqual(bar(x), BAR_ON, "the first live snapshot is the state at the load, not a wake");
-  x.W.applyWake({ exists: false, data: () => undefined });
-  assert.deepEqual(bar(x), BAR_ON, "no meta/wake is no wake");
-  x.W.applyWake(wakeSnap("soon"));
-  assert.deepEqual(bar(x), BAR_ON, "an unreadable wake time is no wake");
-  x.W.applyWake(wakeSnap("2026-02-01T12:00:05+00:00"));
-  assert.deepEqual([bar(x), under(x)], [BAR_OFF, ["", true]], "the wake of another device: no bar, and no notice or Wake button under Send");
-  assert.equal(x.comments.sent.length, 1, "the page itself sends nothing more");
-  x.W.applySnap(x.W.batches, batchSnap(x, "sent"), "batches", false);
-  assert.deepEqual(bar(x), BAR_OFF, "it stays away when the batch shows, not handled yet");
-  assert.equal(x.W.wakeRetry({ isTrusted: true, target: { closest: () => null } }), false, "and no click retries the comment");
-  // A later Send of this page whose comment is refused: the bar is back, also under a wake time that is ahead of it.
-  x.W.applyWake(wakeSnap("2026-02-01T12:30:00+00:00"));
-  await again(x);
-  assert.deepEqual(bar(x), BAR_ON, "the wake was seen before the new batch");
-  x.W.applySnap(x.W.batches, batchSnap(x, "sent"), "batches", false);
-  assert.deepEqual(bar(x), BAR_ON);
-  // The clock of the other device runs behind: its wake has a time before the batch. The page saw it happen, so the bar goes and stays away.
-  const y = await mk();
-  y.W.applyWake(wakeSnap("2026-02-01T11:00:00+00:00"));
-  y.W.applySnap(y.W.batches, batchSnap(y, "sent"), "batches", false);
-  assert.deepEqual(bar(y), BAR_ON);
-  y.W.applyWake(wakeSnap("2026-02-01T11:30:00+00:00"));
-  assert.deepEqual(bar(y), BAR_OFF, "a change that the page sees, whatever its time");
-  y.W.applySnap(y.W.batches, batchSnap(y, "sent"), "batches", false);
-  assert.deepEqual(bar(y), BAR_OFF, "the rule of the stamps does not bring it back");
-  // In flight, the answer does not change: the bar stays for the press that is on the way.
-  const z = await mk();
-  z.W.applyWake(wakeSnap("2026-02-01T11:00:00+00:00"));
-  assert.deepEqual(bar(z), BAR_ON);
-  let open; z.comments.sendToClaude = () => new Promise((done) => { open = done; });
-  const press = z.W.wakeAgent(z.W.wakeAnchor()).then((o) => z.W.setWakeOutcome(o, true));
-  await settle();
-  z.W.applyWake(wakeSnap("2026-02-01T12:00:05+00:00"));
-  assert.deepEqual(bar(z), BAR_ON, "while the press is in flight");
-  open({ threadId: "th-1" }); await press; await settle();
-  assert.deepEqual(bar(z), BAR_OFF);
-});
-aok("wake bar: a meta/wake.last that the page held before its batch does not end the bar, however new its time is", async () => {
-  // The clock of the other device runs ten minutes ahead, or its wake went out just before this Send.
-  const x = clocked();
-  x.W.applyWake(wakeSnap("2026-02-01T11:00:00+00:00"));
-  x.W.applyWake(wakeSnap("2026-02-01T12:10:00+00:00"));
-  answered(x); x.W.send(); await settle();
-  assert.deepEqual(bar(x), BAR_ON, "the wake is newer by its time, and it came before the batch");
-  x.W.applySnap(x.W.batches, batchSnap(x, "sent"), "batches", false);
-  assert.deepEqual(bar(x), BAR_ON, "the batch shows: still no wake for it");
-  x.W.applyWake(wakeSnap("2026-02-01T12:10:00+00:00"));
-  assert.deepEqual(bar(x), BAR_ON, "the same wake once more is no change");
-  x.W.applyWake(wakeSnap("2026-02-01T12:10:00.000+00:00"));
-  x.W.applyWake(wakeSnap("2026-02-01T13:10:00+01:00"));
-  assert.deepEqual(bar(x), BAR_ON, "the same instant in another text is no change");
-  x.W.applyWake(wakeSnap("2026-02-01T12:20:00+00:00"), true);
-  assert.deepEqual(bar(x), BAR_ON, "the answer of a get is not a live snapshot: it ends nothing");
-  x.W.applyWake(wakeSnap("2026-02-01T12:10:00+00:00"));
-  assert.deepEqual(bar(x), BAR_ON, "and a live snapshot is not compared with it");
-  x.W.applyWake(wakeSnap("2026-02-01T12:10:30+00:00"));
-  assert.deepEqual(bar(x), BAR_OFF, "a new wake that the page sees ends it");
-  // The only snapshot of meta/wake comes after the batch and is the first one of the visit: the state at the load.
-  const f = clocked();
-  answered(f); f.W.send(); await settle();
-  f.W.applySnap(f.W.batches, batchSnap(f, "sent"), "batches", false);
-  f.W.applyWake(wakeSnap("2026-02-01T12:10:00+00:00"));
-  assert.deepEqual(bar(f), BAR_ON, "a first snapshot is not a change");
-  // A wake that the page sees while the write of its batch is on the way came before the page knew the batch.
-  const s = clocked({ slowSet: (p) => p.startsWith("batches/") });
-  s.W.applyWake(wakeSnap("2026-02-01T11:00:00+00:00"));
-  answered(s); s.W.send(); await settle();
-  assert.equal(s.slow.length, 1, "the write of the batch is open");
-  s.W.applyWake(wakeSnap("2026-02-01T12:10:00+00:00"));
-  s.slow.shift()(); await settle();
-  assert.deepEqual([s.comments.sent.length, bar(s)], [1, BAR_ON]);
-  // The wake time that this page wrote comes back in a live snapshot after a later Send: it is not a wake of another device.
-  const co = {}, o = clocked({ comments: stubComments(co) });
-  o.W.applyWake(wakeSnap("2026-02-01T11:00:00+00:00"));
-  answered(o); o.W.send(); await settle();
-  const own = o.writes.filter(([p]) => p === "meta/wake")[0][1].last;
-  assert.deepEqual(bar(o), BAR_OFF, "the comment of this page went out");
-  o.W.applySnap(o.W.batches, batchSnap(o, "sent"), "batches", false);
-  assert.deepEqual(bar(o), BAR_OFF, "its batch does not wait, with the same instant on both");
-  co.reject = REFUSE().reject;
-  await again(o);
-  assert.deepEqual(bar(o), BAR_ON);
-  o.W.applyWake(wakeSnap(own));
-  assert.deepEqual(bar(o), BAR_ON, "the own wake of before covers no later batch");
-  o.W.applyWake(wakeSnap("2026-02-01T12:05:00+00:00"));
-  assert.deepEqual(bar(o), BAR_OFF);
-});
-aok("wake bar: its one line names the remedy of the outcome, and a refused press changes the line each time", async () => {
-  const tapOf = (x) => () => x.W.wakeAgent(x.W.wakeAnchor()).then((o) => x.W.setWakeOutcome(o, true));
-  const REM = { claude_unavailable: ": click outside the board, wait a few seconds, then tap Wake the agent.", consent_required: ": allow comments from this page, then tap Wake the agent.",
-    rate_limited: ": too many wakes just now. Tap Wake the agent in a minute.", forbidden: ". No agent session takes comments here: tell the agent to read the board.",
-    other: ". No agent session takes comments here: tell the agent to read the board." };
-  for (const code of Object.keys(REM)) {
-    const co = { reject: () => ({ code }) }, x = wakeBox({ comments: stubComments(co) }), tap = tapOf(x), seen = new Set();
-    answered(x);
-    x.W.send(); await settle();
-    assert.equal(barText(x), OWED + REM[code], code + " after the Send");
-    seen.add(barText(x));
-    for (const l of x.later.slice()) if (!l.cleared) l.f();        // the 30 s end of a plain notice does not take the remedy away
-    assert.equal(barText(x), OWED + REM[code], code + " after 30 s");
-    await tap(); await settle();
-    assert.equal(barText(x), "Not sent yet. " + OWED + REM[code], code + " after a refused press");
-    await tap(); await settle();
-    assert.equal(barText(x), "Not sent yet, 2 tries. " + OWED + REM[code], code + " after a second refused press");
-    await tap(); await settle();
-    assert.equal(barText(x), "Not sent yet, 3 tries. " + OWED + REM[code]);
-    // Another refusal: the remedy follows the new outcome.
-    co.reject = () => ({ code: code === "rate_limited" ? "consent_required" : "rate_limited" });
-    await tap(); await settle();
-    assert.equal(barText(x), "Not sent yet, 4 tries. " + OWED + REM[code === "rate_limited" ? "consent_required" : "rate_limited"]);
-    // A new Send whose wake is refused starts the count again.
-    x.W.resp.set("a", Object.assign(x.W.coerce("response", { choice: "No", note: "", rev: 1, sent: false, updated: NOWS() }), { itemId: "a" }));
-    x.W.rid = () => "efgh"; co.reject = () => ({ code });
-    x.W.send(); await settle();
-    assert.equal(barText(x), OWED + REM[code], code + " after a second Send");
-    delete co.reject;
-    await tap(); await settle();
-    assert.deepEqual([barText(x), under(x)], ["", ["Sent. A comment was posted; it wakes a session that listens for comments.", true]]);
-  }
-  const s = wakeBox({ comments: stubComments({ can: "no_session" }) });
-  answered(s, { wake: { mode: "both", poll_seconds: 900, poll_limit: 32 } });
-  s.W.send(); await settle();
-  assert.equal(barText(s), OWED + ". No agent session takes comments here: the poll every 15 min picks it up.");
-  const n = wakeBox({ comments: null, commentsOff: false });
-  answered(n);
-  n.W.send(); await settle();
-  assert.equal(barText(n), OWED + ". The wake is not ready yet: tap Wake in a moment.");
-  await tapOf(n)(); await settle();
-  assert.equal(barText(n), "Not sent yet. " + OWED + ". The wake is not ready yet: tap Wake in a moment.");
-  // The page cannot post comments: no bar and no button, the line under Send says what to do.
-  n.W.commentsLate();
-  assert.deepEqual([bar(n), under(n)], [BAR_OFF, ["Sent. This page cannot post comments: ask the agent to republish it, and to read the board.", true]]);
-});
-aok("one Wake button: in every state exactly one of the two buttons shows when a tap can help, and the bar stays while its press is in flight", async () => {
-  const REMEDY = /(tap Wake the agent\.|Tap Wake the agent in a minute\.|tap Wake in a moment\.|tell the agent to read the board\.)$/;
-  const one = (x, name) => { x.W.render(); assert.ok(x.els.waketop.hidden || x.els.wake.hidden, "never two buttons: " + name);
-    assert.ok(!(x.els.wakebar.classList.contains("on") && x.els.wakestate.textContent), "never two messages: " + name);
-    if (x.els.wakebar.classList.contains("on")) assert.ok(x.els.waketext.textContent.includes(OWED) && REMEDY.test(x.els.waketext.textContent), "the one message holds a remedy: " + name + " " + x.els.waketext.textContent); };
-  const helps = ["gesture", "consent_required", "rate_limited", "not_ready", "not_ready_sent"];
-  const all = helps.concat(["", "sent", "sent_unsaved", "sent_time_unsaved", "mark_sent", "no_capability", "unavailable", "forbidden", "no_session", "none"]);
-  for (const waits of [true, false]) for (const o of all) for (const press of [true, false]) {
-    const x = wakeBox();
-    answered(x);
-    if (waits) x.W.wakeMine.set("b1", { shown: false, gone: false, seq: x.W.wakeSeq });
-    x.W.wakeOutcome = o; x.W.wakeLast = o; x.W.wakePress = press; x.W.wakeTries = press ? 1 : 0;
-    const name = JSON.stringify([waits, o, press]);
-    one(x, name);
-    if (waits) assert.deepEqual([bar(x), under(x)], [BAR_ON, ["", true]], "a wake is owed: the bar has the button: " + name);
-    else assert.deepEqual([bar(x), x.els.wake.hidden], [BAR_OFF, !helps.includes(o)], "no wake is owed: the old button as before: " + name);
-  }
-  // A press on the bar whose answer from the platform is slow: the bar stays, and the old button and line stay away.
-  let open;
-  const gate = new Promise((r) => { open = r; });
-  const co = { reject: () => ({ code: "claude_unavailable" }) }, x = wakeBox({ comments: stubComments(co) });
-  answered(x);
-  x.W.send(); await settle();
-  assert.deepEqual([bar(x), under(x)], [BAR_ON, ["", true]]);
-  delete co.reject;
-  const ask = x.comments.canSendToClaude;
-  x.comments.canSendToClaude = () => gate.then(ask);
-  const done = x.W.wakeAgent(x.W.wakeAnchor()).then((o) => x.W.setWakeOutcome(o, true));
-  await settle();
-  assert.deepEqual([x.W.wakeBusy, bar(x), under(x)], [1, BAR_ON, ["", true]], "in flight");
-  open(); await done; await settle();
-  assert.deepEqual([bar(x), under(x)], [BAR_OFF, ["Sent. A comment was posted; it wakes a session that listens for comments.", true]]);
-});
-aok("wake bar: no bar while a Send or a wake is in flight", async () => {
-  const x = wakeBox({ slowSet: (p) => p.startsWith("responses/") });
-  answered(x);
-  x.W.wakeLoaded = true; x.W.loaded.batches = true;
-  x.W.send(); await settle();
-  assert.equal(x.W.sending, true, "the mark of the answer is held");
-  x.W.applySnap(x.W.batches, batchSnap(x, "sent"), "batches", false);
-  assert.deepEqual(bar(x), BAR_OFF, "the batch is in the database and its wake has not been tried yet");
-  x.slow.shift()(); await settle();
-  assert.deepEqual([x.W.sending, x.comments.sent.length, bar(x)], [false, 1, BAR_OFF], "the comment went out");
-});
-aok("wake bar: after a reload the bar comes from the database: a sent batch newer than meta/wake.last, in a mode with comments", async () => {
-  const card = { id: "a", title: "A", options: ["Yes", "No"], status: "open", rev: 1, updated: "2026-01-01T00:00:00+00:00" };
-  const batch = (id, created, status) => ({ id, data: { id, created, itemIds: ["a"], noteIds: [], controlIds: [], controls: {}, answers: { a: { answer: "Yes", note: "", rev: 1 } }, notes: {}, status, handled_at: "" } });
-  const wake = (last) => ({ thread: "th-1", updated: "2026-01-01T00:00:00+00:00", mode: "comment", last });
-  const D1 = "2026-01-02T00:00:00+00:00", D2 = "2026-01-03T00:00:00+00:00", D3 = "2026-01-04T00:00:00+00:00";
-  const open = async (o) => { const x = wakeBox({ load: true, metaDocs: Object.assign({ "meta/config": Object.assign({ tz: "UTC", wake: { mode: "comment" } }, o.conf || {}) }, o.wake ? { "meta/wake": o.wake } : {}),
-    cols: { cards: [{ id: "main", data: { cards: [card] } }], batches: o.batches }, commentsP: o.commentsP }); await settle(); return x; };
-  const cases = [
-    ["a sent batch after the last wake", { wake: wake(D2), batches: [batch("b1", D1, "handled"), batch("b2", D3, "sent")] }, BAR_ON],
-    ["a sent batch and no meta/wake", { batches: [batch("b2", D3, "sent")] }, BAR_ON],
-    ["a sent batch and a meta/wake without last", { wake: { thread: "th-1", updated: D1 }, batches: [batch("b2", D3, "sent")] }, BAR_ON],
-    ["a sent batch before the last wake", { wake: wake(D2), batches: [batch("b1", D1, "sent")] }, BAR_OFF],
-    ["a sent batch of the same instant as the last wake", { wake: wake("2026-01-04T01:00:00+01:00"), batches: [batch("b2", D3, "sent")] }, BAR_ON],
-    ["a handled batch after the last wake", { wake: wake(D2), batches: [batch("b2", D3, "handled")] }, BAR_OFF],
-    ["no batch", { wake: wake(D2), batches: [] }, BAR_OFF],
-    ["mode poll", { conf: { wake: { mode: "poll", poll_seconds: 300, poll_limit: 24 } }, wake: wake(D2), batches: [batch("b2", D3, "sent")] }, BAR_OFF],
-    ["mode off", { conf: { wake: { mode: "off" } }, batches: [batch("b2", D3, "sent")] }, BAR_OFF],
-    ["mode both", { conf: { wake: { mode: "both", poll_seconds: 900, poll_limit: 32 } }, wake: wake(D2), batches: [batch("b2", D3, "sent")] }, BAR_ON],
-    ["a page without the comments capability", { commentsP: Promise.resolve(null), wake: wake(D2), batches: [batch("b2", D3, "sent")] }, BAR_OFF],
-  ];
-  for (const [name, o, want] of cases) { const x = await open(o); assert.deepEqual(bar(x), want, name); assert.equal(x.comments.sent.length, 0, "a load wakes nobody: " + name); }
-  // The button of the bar is the Wake press: the comment goes out on the saved thread and the bar goes.
-  const x = await open({ wake: wake(D2), batches: [batch("b2", D3, "sent")] });
-  assert.deepEqual([bar(x), x.els.wake.hidden, x.els.wakestate.textContent], [BAR_ON, true, ""], "no notice under Send after a reload");
-  assert.equal(barText(x), "Saved. The agent does not know yet: tap Wake the agent.", "no outcome is known after a reload");
-  x.els.waketop.listeners.click(); await settle();
-  assert.deepEqual(JSON.parse(JSON.stringify(x.comments.sent)), [{ threadId: "th-1", text: WAKE }]);
-  assert.ok(x.writes.some(([p, d]) => p === "meta/wake" && typeof d.last === "string"), "the wake time is recorded");
-  assert.deepEqual(bar(x), BAR_OFF);
-  // A batch that this page did not write follows the times alone. A wake from another device arrives as a new
-  // meta/wake: the bar goes when its time is after the batch, and a late get() without the batch does not hide the bar.
-  const y = await open({ wake: wake(D2), batches: [batch("b2", D3, "sent")] });
-  assert.deepEqual(bar(y), BAR_ON);
-  y.W.applySnap(y.W.batches, { docs: [] }, "batches", true);
-  assert.deepEqual(bar(y), BAR_ON, "a late get without the batch");
-  y.W.applyWake({ exists: true, data: () => wake(D1) });
-  assert.deepEqual(bar(y), BAR_ON, "a change to a time before the batch");
-  y.W.applyWake({ exists: true, data: () => wake(D3) });
-  assert.deepEqual(bar(y), BAR_ON, "the same instant: in doubt, the bar shows");
-  y.W.applyWake({ exists: true, data: () => wake("2026-01-04T00:00:01+00:00") });
-  assert.deepEqual(bar(y), BAR_OFF);
-  y.W.applySnap(y.W.batches, { docs: [batch("b3", "2026-01-05T00:00:00+00:00", "sent")].map((b) => ({ id: b.id, exists: true, data: () => b.data })) }, "batches", false);
-  assert.deepEqual(bar(y), BAR_ON, "a Send from another device whose wake did not go out");
-});
-aok("wake bar: the markup is a real button and a status line, and the page reads meta/wake into the render", async () => {
+aok("send: the header holds no wake bar and no Wake button; the line under Send is a live region", async () => {
   const src = fs.readFileSync(pageFile, "utf8");
-  assert.ok(src.includes('<div id="wakebar" class="wakebar"><button id="waketop" type="button" hidden>Wake the agent</button><span id="waketext" role="status"></span></div>'));
-  assert.ok(src.indexOf('id="wakebar"') < src.indexOf('id="ttl"'), "the bar is the first row of the sticky header");
-  assert.ok(src.includes('db.doc("meta/wake").onSnapshot(applyWake'));
-  assert.ok(/\.wakebar\.on \{[^}]*var\(--soon-bg\)/.test(src) && /\.wakebar button \{[^}]*var\(--now\)/.test(src), "the colours are tokens of the page");
+  assert.ok(!/id="wake|class="wakebar"|\.wakebar|#wake\b|#waketop/.test(src), "no wake markup or style is left");
+  assert.match(src, /<div id="sentnote" class="small muted" aria-live="polite"><\/div>/);
+  assert.equal(src.match(/<button id="send"/g).length, 1);
 });
-// ---- One automatic retry of a refused wake comment, from the next click inside the board. The clock is a stub.
-// A box after a Send at 12:00:00 whose wake comment the platform refused as too close to the last input.
-async function refusedBox(code = "claude_unavailable") {
-  const co = { reject: () => ({ code }) }, x = wakeBox({ comments: stubComments(co) });
-  x.co = co; x.now = Date.UTC(2026, 1, 1, 12, 0, 0);
-  x.W.clockMs = () => x.now;
-  answered(x);
-  x.W.noteInput();                                    // the pointer goes down on Send
-  x.W.send(); await settle();
-  assert.deepEqual([bar(x), x.comments.sent.length], [BAR_ON, 1]);
-  // A click inside the board after ms: the pointer goes down, then the click event arrives.
-  x.spy = [];
-  x.click = (ms, target, trusted = true) => { x.now += ms; x.W.noteInput();
-    return x.W.wakeRetry({ isTrusted: trusted, target: target || { closest: () => null }, preventDefault: () => x.spy.push("pd"), stopPropagation: () => x.spy.push("sp"), stopImmediatePropagation: () => x.spy.push("sip") }); };
-  return x;
-}
-const inside = (id) => ({ closest: (sel) => (sel.split(", ").includes(id) ? {} : null) });
-aok("wake retry: the next click 8 s after the refusal tries the comment once more; a refused retry keeps the bar and is the only one", async () => {
-  const x = await refusedBox();
-  assert.equal(x.W.WAKE_RETRY_MS, 8000);
-  const timers = x.later.length;
-  assert.equal(x.click(3000), false, "3 s after the refusal is too soon");
-  assert.equal(x.click(4999), false, "7.999 s after the refusal, and 4.999 s after the last click");
-  await settle();
-  assert.equal(x.comments.sent.length, 1);
-  assert.equal(x.click(8000), true, "8 s after the last click");
-  assert.equal(x.comments.sent.length, 1, "the click handler has returned before the comment goes out");
-  await settle();
-  assert.equal(x.comments.sent.length, 2, "one comment for the click");
-  assert.equal(x.comments.sent[1].anchor.el, x.els.send, "the anchor was read in the click");
-  assert.deepEqual([bar(x), under(x)], [BAR_ON, ["", true]], "refused again: the bar stays");
-  assert.deepEqual([x.spy, x.later.length], [[], timers], "the click is not stopped, and no timer was set");
-  for (const ms of [8000, 20000, 600000]) assert.equal(x.click(ms), false, "no second automatic retry");
-  await settle();
-  assert.equal(x.comments.sent.length, 2);
-  // A press on Wake is a new start: after its refusal one more automatic retry is allowed, and this one goes out.
-  await x.W.wakeAgent(x.W.wakeAnchor()).then((o) => x.W.setWakeOutcome(o, true)); await settle();
-  assert.equal(x.comments.sent.length, 3);
-  delete x.co.reject;
-  assert.equal(x.click(9000), true);
-  await settle();
-  assert.deepEqual([x.comments.sent.length, bar(x), x.els.wakestate.textContent], [4, BAR_OFF, "Sent. A comment was posted; it wakes a session that listens for comments."]);
-  assert.equal(x.click(9000), false, "nothing waits");
-  await settle();
-  assert.equal(x.comments.sent.length, 4);
-});
-aok("wake retry: only after 8 s without a key or a click, never from Send, Wake or a link, and only from a real click", async () => {
-  let x = await refusedBox();
-  x.now += 6000; x.W.noteInput();                     // a key 6 s after the refusal
-  assert.equal(x.click(6000), false, "12 s after the refusal and 6 s after the key");
-  assert.equal(x.click(7999), false);
-  assert.equal(x.click(8000), true, "8 s of quiet before the click");
-  x = await refusedBox();
-  for (const id of ["#send", "#wake", "#waketop", "a[href]"]) assert.equal(x.click(9000, inside(id)), false, id);
-  assert.equal(x.click(9000, null, false), false, "a click that a script made");
-  assert.equal(x.W.wakeRetry(undefined), false);
-  await settle();
-  assert.equal(x.comments.sent.length, 1, "none of these spent the retry");
-  assert.equal(x.click(9000), true);
-  // A refusal that came 5 s after the press on Send: the wait counts from the refusal.
-  x = await refusedBox();
-  x.W.wakeRefusedAt = x.now + 5000;
-  assert.equal(x.click(12999), false, "12.999 s after the press and 7.999 s after the refusal");
-  x.now += 1; x.W.inputAt = x.now; x.W.inputGap = 13000;
-  assert.equal(x.W.wakeRetry({ isTrusted: true, target: { closest: () => null } }), true, "8 s after the refusal");
-  // A click whose pointer event the page did not see counts from the last input.
-  x = await refusedBox();
-  x.now += 9000; x.W.noteInput();                     // a key
-  x.now += 2000;
-  assert.equal(x.W.wakeRetry({ isTrusted: true, target: { closest: () => null } }), false, "2 s after the key");
-  x.now += 6000;
-  assert.equal(x.W.wakeRetry({ isTrusted: true, target: { closest: () => null } }), true, "8 s after the key");
-});
-aok("wake retry: none for another refusal, with no refusal in this visit, while a Send runs, or when the batch is handled", async () => {
-  for (const code of ["consent_required", "rate_limited", "forbidden"]) {
-    const x = await refusedBox(code);
-    assert.equal(x.click(9000), false, code);
-    await settle();
-    assert.equal(x.comments.sent.length, 1, code);
-  }
-  // A refused retry with another code: the notice names it, and no further retry follows.
-  let x = await refusedBox();
-  x.co.reject = () => ({ code: "rate_limited" });
-  assert.equal(x.click(9000), true);
-  await settle();
-  assert.deepEqual([bar(x), under(x), x.W.wakeOutcome], [BAR_ON, ["", true], "rate_limited"]);
-  // The bar from the database alone, as after a reload: no refusal in this visit.
-  const y = wakeBox();
-  y.W.clockMs = () => Date.UTC(2026, 1, 1, 12, 0, 0);
-  answered(y);
-  y.W.wakeLoaded = true; y.W.loaded.batches = true;
-  y.W.batches.set("b1", y.W.coerce("batch", { id: "b1", created: "2026-02-01T11:00:00+00:00", status: "sent" }));
-  assert.deepEqual(bar(y), BAR_ON);
-  y.W.noteInput();
-  assert.equal(y.W.wakeRetry({ isTrusted: true, target: { closest: () => null } }), false);
-  await settle();
-  assert.equal(y.comments.sent.length, 0);
-  x = await refusedBox();
-  x.W.sending = true;
-  assert.equal(x.click(9000), false, "a Send runs");
-  x.W.sending = false;
-  x.W.applySnap(x.W.batches, batchSnap(x, "handled"), "batches", false);
-  assert.equal(x.click(9000), false, "the batch is handled");
-  await settle();
-  assert.equal(x.comments.sent.length, 1);
-});
-aok("wake retry: the wiring is one capture listener for the click and two for the last input", async () => {
-  const src = fs.readFileSync(pageFile, "utf8");
-  assert.ok(src.includes('  document.addEventListener("click", wakeRetry, true);'));
-  assert.ok(src.includes('  document.addEventListener("keydown", noteInput, true);') && src.includes('  document.addEventListener("pointerdown", noteInput, true);'));
-  const i = src.indexOf("  function wakeRetry(e) {"), body = src.slice(i, src.indexOf("\n  }\n", i));
-  assert.ok(i >= 0 && !/setTimeout|setInterval|requestAnimationFrame|preventDefault|stopPropagation|stopImmediatePropagation/.test(body), "no timer, and the click goes on");
-});
-aok("the page wakes only from a click: the wired handlers of Send, Wake, the bar and the retry read the anchor inside the click and post one comment each; nothing else posts", async () => {
-  // The wiring of the page runs here, and the test calls the listeners that it registered. The document stub records its listeners for this box.
-  const docL = [], wasAdd = document.addEventListener, anchors = [];
-  const co = { reject: () => ({ code: "claude_unavailable" }) }, comments = stubComments(co), anchorFor = comments.anchorFor;
-  comments.anchorFor = (el) => { anchors.push(el); return anchorFor(el); };
+aok("load: the page starts, reads the board, asks only for the database and the assets and sends nothing", async () => {
   const card = { id: "a", title: "A", options: ["Yes", "No"], status: "open", rev: 1, updated: "2026-01-01T00:00:00+00:00" };
-  document.addEventListener = (type, fn, capture) => { docL.push({ type, fn, capture: capture === true }); };
-  let x;
-  try {
-    x = wakeBox({ load: true, comments, metaDocs: { "meta/config": { tz: "UTC", wake: { mode: "comment" } } },
-      cols: { cards: [{ id: "main", data: { cards: [card] } }], responses: [{ id: "a", data: { choice: "Yes", note: "", rev: 1, sent: false, updated: NOWS() } }] } });
-  } finally { document.addEventListener = wasAdd; }
-  x.now = Date.now() + 1000; x.W.clockMs = () => x.now;
-  await settle();
-  const posted = () => [comments.sent.length, anchors.length];
-  // No click: the start, every timer, a refresh, a render and a key or pointer press post nothing and read no anchor.
-  for (const l of x.later.slice()) if (!l.cleared) l.f();
-  x.W.refresh(); x.W.render();
-  const inputs = docL.filter((l) => l.fn === x.W.noteInput);
-  assert.deepEqual(inputs.map((l) => [l.type, l.capture]).sort(), [["keydown", true], ["pointerdown", true]]);
-  inputs.forEach((l) => l.fn({ isTrusted: true }));
-  await settle();
-  assert.deepEqual([posted(), comments.asked, x.W.unsentCount()], [[0, 0], 0, 1]);
-  // The click on Send: the anchor is read before the handler returns, and one comment goes out after the batch.
-  x.els.send.listeners.click({ isTrusted: true });
-  assert.deepEqual([anchors.length, anchors[0] === x.els.send, comments.sent.length], [1, true, 0], "the anchor inside the click, before any wait");
-  await settle();
-  assert.ok(x.writes.some(([p]) => p.startsWith("batches/")));
-  assert.deepEqual([posted(), JSON.parse(JSON.stringify(comments.sent[0].text)), bar(x)], [[1, 1], WAKE, BAR_ON]);
-  // The button of the bar, then the button beside Send: one anchor inside the click and one comment each.
-  for (const [id, n] of [["waketop", 2], ["wake", 3]]) {
-    x.els[id].listeners.click({ isTrusted: true });
-    assert.equal(anchors.length, n, "#" + id + ": the anchor inside the click");
-    await settle();
-    assert.deepEqual(posted(), [n, n], "#" + id);
-  }
-  // The capture listener of the document is the retry. It posts from a real click only, once.
-  const clicks = docL.filter((l) => l.type === "click" && l.capture);
-  assert.deepEqual([clicks.length, clicks[0].fn === x.W.wakeRetry], [1, true]);
-  const click = (isTrusted) => clicks[0].fn({ isTrusted, target: { closest: () => null } });
-  x.now += 20000;
-  click(false); await settle();
-  assert.deepEqual(posted(), [3, 3], "a click that a script made posts nothing");
-  click(true);
-  assert.equal(anchors.length, 4, "the retry reads the anchor inside the click");
-  await settle();
-  assert.deepEqual(posted(), [4, 4]);
-  x.now += 20000;
-  click(true); await settle();
-  assert.deepEqual(posted(), [4, 4], "one retry for each press");
-  // Afterwards: timers, snapshots and renders post nothing more.
-  for (const l of x.later.slice()) if (!l.cleared) l.f();
-  x.W.applyWake({ exists: false, data: () => undefined }); x.W.applySnap(x.W.batches, batchSnap(x, "sent"), "batches", false); x.W.render();
-  await settle();
-  assert.deepEqual([posted(), bar(x)], [[4, 4], BAR_ON]);
-});
-aok("load: the page starts, reads the board and wakes nobody and sends nothing", async () => {
-  const card = { id: "a", title: "A", options: ["Yes", "No"], status: "open", rev: 1, updated: "2026-01-01T00:00:00+00:00" };
-  const comments = stubComments();
-  const x = wakeBox({ load: true, comments, metaDocs: { "meta/config": { tz: "UTC", wake: { mode: "comment" } } },
+  const x = pageBox({ load: true, metaDocs: { "meta/config": { tz: "UTC", wake: { mode: "comment" } } },
     cols: { cards: [{ id: "main", data: { cards: [card] } }], responses: [{ id: "a", data: { choice: "Yes", note: "", rev: 1, sent: false, updated: NOWS() } }] } });
   await settle();
   for (const l of x.later.slice()) if (!l.cleared) l.f();         // every timer the page set while it started fires
   await settle();
   x.W.render();
-  assert.equal(x.W.comments, comments, "the comments capability resolved");
+  assert.deepEqual(x.used.slice().sort(), ["assets", "db"], "no comments capability is asked for");
+  assert.equal(x.opened.includes("meta/wake"), false, "meta/wake is not read");
+  assert.equal(x.W.cfg.wake.mode, "off", "a stored comment mode reads as off");
   assert.equal(x.W.unsentCount(), 1, "an unsent answer is there to send");
-  assert.deepEqual([comments.sent.length, comments.asked, x.W.wakeOutcome], [0, 0, ""]);
-  assert.ok(!x.writes.some(([p]) => p.startsWith("batches/") || p.startsWith("responses/") || p === "meta/wake"), JSON.stringify(x.writes));
+  assert.ok(!x.writes.some(([p]) => p.startsWith("batches/") || p.startsWith("responses/") || p.startsWith("meta/")), JSON.stringify(x.writes));
+  assert.equal(x.els.sentnote.textContent, "");
   assert.deepEqual(Object.keys(x.W.seenCards), ["a"], "the first visit set the baseline");
 });
 aok("seen: the first render sets the baseline, so a first visit shows no dot; a later change shows one", async () => {
-  const x = wakeBox();
+  const x = pageBox();
   answered(x);
   assert.equal(x.W.seenCards, null);
   x.W.render();
@@ -1695,14 +1064,14 @@ aok("seen: the first render sets the baseline, so a first visit shows no dot; a 
   assert.equal(x.W.dotCount(), 1);
   x.W.seenOne("a");
   assert.equal(x.W.dotCount(), 0, "an answer or a control marks that card seen");
-  const y = wakeBox({ store: { "decision-board-cards-seen-v1": JSON.stringify({ a: "2025-12-01T00:00:00+00:00" }) } });
+  const y = pageBox({ store: { "decision-board-cards-seen-v1": JSON.stringify({ a: "2025-12-01T00:00:00+00:00" }) } });
   answered(y);
   y.W.seenCards = y.W.seenFrom(y.store["decision-board-cards-seen-v1"]);
   y.W.render();
   assert.equal(y.W.dotCount(), 1, "a stored map is no first visit");
 });
 aok("strip: hidden before the config loads; Mark all seen shows while a dot shows and clears it; the fold stays open over a render", async () => {
-  const x = wakeBox();
+  const x = pageBox();
   answered(x);
   x.W.loaded.config = false;
   x.W.renderNow();
@@ -1727,7 +1096,7 @@ aok("strip: hidden before the config loads; Mark all seen shows while a dot show
   assert.ok(x.els.agentnow.textContent.includes("Now: Build") && x.els.agentnow.textContent.includes("Mail"));
 });
 aok("config wait: before meta/config loads, a save, a note, a Send, a control and a guide status write nothing; once it loads they write with the config offset", async () => {
-  const x = wakeBox({ realReady: true }), W = x.W;
+  const x = pageBox({ realReady: true }), W = x.W;
   Object.assign(W.loaded, { items: true, responses: true, notes: true, config: false });
   const it = W.coerce("item", { id: "a", title: "A", options: ["Yes", "No"], status: "open", rev: 1, updated: "2026-01-01T00:00:00+00:00" });
   W.items.set("a", it);
@@ -1763,9 +1132,9 @@ aok("config wait: before meta/config loads, a save, a note, a Send, a control an
   assert.ok(by("guides/g").length === 1 && /\+05:30$/.test(by("guides/g")[0][1].updated), JSON.stringify(x.writes));
   assert.equal(W.$("newnote").value, "", "the note was saved and its box cleared");
   // loaded.config is set also when meta/config does not exist, or its read fails.
-  for (const o of [{ load: true }, { load: true, configFails: true }]) { const y = wakeBox(o); y.W.loaded.config = false; await settle(); assert.equal(y.W.loaded.config, true, JSON.stringify(o)); }
+  for (const o of [{ load: true }, { load: true, configFails: true }]) { const y = pageBox(o); y.W.loaded.config = false; await settle(); assert.equal(y.W.loaded.config, true, JSON.stringify(o)); }
   // meta/config never arrives: after 10 s the sync line says so, though the cards and answers loaded.
-  const z = wakeBox({ load: true, configNever: true, realReady: true });
+  const z = pageBox({ load: true, configNever: true, realReady: true });
   z.W.loaded.config = false;                // the page starts with it false; the sandbox default is true
   await settle();
   assert.equal(z.W.loaded.config, false);
@@ -1776,7 +1145,7 @@ aok("config wait: before meta/config loads, a save, a note, a Send, a control an
   z.W.applyConfigDoc(null); z.W.renderSync();
   assert.notEqual(z.W.$("sync").textContent, "Cannot reach the database yet", "the data is in");
   // A note queued before the config, then its box emptied: nothing is added and the note state clears.
-  const e = wakeBox({ realReady: true });
+  const e = pageBox({ realReady: true });
   Object.assign(e.W.loaded, { items: true, responses: true, notes: true, config: false });
   e.W.$("newnote").value = "x"; e.W.addNote();
   assert.equal(e.W.$("notestate").textContent, "Saving");

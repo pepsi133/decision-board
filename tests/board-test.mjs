@@ -1674,6 +1674,24 @@ ok("ack ledger: a batch acked by an older version (pending key, no ledger entry)
   assert.ok(!r2.text.includes("[handled elsewhere]"), r2.text);
   assert.equal(fs.readFileSync(path.join(b.board, "decisions.md"), "utf8").split("\n").filter((l) => l.startsWith("| disk-size | Yes |")).length, 1);
 });
+ok("ack ledger: ack a batch, restore an older state file, ack the same batch again: decisions.md logs the batch a second time (documented limit)", () => {
+  const b = fresh(), md = path.join(b.board, "decisions.md");
+  const older = fs.readFileSync(b.state, "utf8");
+  apply(b, dumped(b, "ack", BB, "--close", "disk-size"));
+  assert.deepEqual(ok2(b, "read").lines, [`decisions.md: the answers of ${BB}`, "no batches waiting"]);
+  const once = fs.readFileSync(md, "utf8").split("\n").filter((l) => l.startsWith("| disk-size |")).length;
+  assert.equal(once, 2, "the question row and the answer row of the batch");
+  // The operator restores a state file from before the first ack. decisions.md is no part of the state, so it keeps its rows.
+  fs.writeFileSync(b.state, older);
+  const seen = ok2(b, "read");
+  assert.ok(seen.text.includes(`batch ${BB}`) && seen.text.includes("[handled elsewhere]"), "the restored clone sees its own batch as handled elsewhere: " + seen.text);
+  const again = dumped(b, "ack", BB);
+  assert.equal(again.code, 0, again.text);
+  assert.ok(again.lines[0].startsWith(`ack ${BB}: recorded here, the board held it handled already. Nothing is written to the database.`), again.text);
+  assert.ok(!again.text.includes("already stand in decisions.md"), again.text);
+  ok2(b, "read");
+  assert.equal(fs.readFileSync(md, "utf8").split("\n").filter((l) => l.startsWith("| disk-size |")).length, 2 * once, "the restored clone logs the batch a second time: rows carry no batch id");
+});
 ok("ack ledger: a batch with a pending ack of this state is never flagged (kills dropping the pending ids from the ledger)", () => {
   const b = fresh();
   assert.equal(ok2(b, "read").code, 0);
@@ -2534,15 +2552,28 @@ ok("check: wake problems", () => {
   cfgOf(b, (c) => { c.wake = { mode: "sometimes", poll_seconds: 30, poll_limit: 0, x: 1 }; });
   let r = cmd(b, "check");
   assert.equal(r.code, 1, r.text);
-  const want = ['problem: config wake: unknown field "x"', "problem: config wake.mode: not one of poll, comment, both, off",
+  const want = ['problem: config wake: unknown field "x"', "problem: config wake.mode: not one of poll, off",
     "problem: config wake.poll_seconds: a whole number from 60 to 86400", "problem: config wake.poll_limit: a whole number from 1 to 1000"];
   assert.deepEqual(r.lines.filter((l) => want.includes(l)), want, r.text);
   cfgOf(b, (c) => { c.wake = []; });
   assert.ok(cmd(b, "check").lines.includes("problem: config wake: not an object"));
-  cfgOf(b, (c) => { c.wake = { mode: "comment", poll_seconds: 120 }; });
+  cfgOf(b, (c) => { c.wake = { mode: "poll", poll_seconds: 120, poll_limit: 5 }; });
   r = cmd(b, "check");
   assert.equal(r.code, 0, r.text);
   assert.ok(!r.lines.some((l) => l.startsWith("problem: config wake")), r.text);
+});
+ok("check: a stored wake mode comment or both is refused with a message that says the comment wake was removed", () => {
+  for (const mode of ["comment", "both"]) {
+    const b = fresh();
+    cfgOf(b, (c) => { c.wake = { mode, poll_seconds: 120, poll_limit: 5 }; });
+    const r = cmd(b, "check");
+    assert.equal(r.code, 1, r.text);
+    const want = `problem: config wake.mode: "${mode}" is not supported: the comment wake was removed. Set wake.mode to "poll" or "off"`;
+    assert.deepEqual(r.lines.filter((l) => l.startsWith("problem: config wake")), [want], r.text);
+    const w = cmd(b, "watch");
+    assert.equal(w.code, 1, "watch refuses the same config");
+    assert.ok(w.text.includes("the comment wake was removed"), w.text);
+  }
 });
 ok("check --url stores the link; a link with a space or no https is refused", () => {
   const b = fresh(false);
@@ -2792,7 +2823,7 @@ ok("sync: a dismissed card that returns on a new input drops its result", () => 
 // watch: a board with the wake config x (tz UTC) and the link stored by check --url.
 // The test's own interval and run time for a poll mode that names none: the script has no default (a test of that passes raw).
 function wakeBoard(wake, raw) {
-  if (!raw && wake && (wake.mode === "poll" || wake.mode === "both")) wake = Object.assign(wake.mode === "poll" ? { poll_seconds: 300, poll_limit: 24 } : { poll_seconds: 900, poll_limit: 32 }, wake);
+  if (!raw && wake && wake.mode === "poll") wake = Object.assign({ poll_seconds: 300, poll_limit: 24 }, wake);
   const b = fresh();
   cfgOf(b, (c) => { c.wake = wake; });
   const r = cmd(b, "check", "--url", URL1);
@@ -2806,10 +2837,8 @@ const setWatch = (b, x) => fs.writeFileSync(b.wf, JSON.stringify(Object.assign(w
 // The watcher's step as the brief names it: the watch file and an id (default: the one in the file).
 const poll = (b, id = watchJson(b).watcher) => sh("waiting", "--count", b.wf, "--watcher", id);
 const startLine = (mode, s, n, until) => `wake ${mode}: start one watcher, every ${s} s, at most ${n} polls, until ${until}. Pass the array to P3 first, then start P6 with the lines between "--- brief" and "--- end" below it as its prompt.`;
-const limitLine = (mode, b) => `wake ${mode}: the watcher window ended at its poll limit; start none. Start a new one only when the operator asks you to watch again: node ${SELF} watch --restart --state ${JSON.stringify(b.state)}.` +
-  (mode === "both" ? " A comment on the board still wakes you." : " Read the board when the operator asks.");
+const limitLine = (mode, b) => `wake ${mode}: the watcher window ended at its poll limit; start none. Start a new one only when the operator asks you to watch again: node ${SELF} watch --restart --state ${JSON.stringify(b.state)}. Read the board when the operator asks.`;
 const runsLine = (mode, b, until) => `wake ${mode}: a watcher runs until ${until}; start none. Only when the operator asks to watch again: node ${SELF} watch --restart --state ${JSON.stringify(b.state)}`;
-const COMMENTS = "comments: if this session has not run P5 for this board yet, run it now.";
 const T14 = "2026-02-01T14:00:00+00:00";
 // The poll case: watch in mode poll, its write applied.
 function pollStarted(mode = "poll") { const b = wakeBoard({ mode }), r = cmd(b, "watch"); assert.equal(r.code, 0, r.text); apply(b, r); return b; }
@@ -2828,7 +2857,6 @@ ok("watch: poll starts one watcher, writes the watch file and the status window,
   assert.equal(brief.split(b.wd).length - 1, 1, "the dump folder is named once, as out_dir");
   assert.ok(brief.includes("Work only in the out_dir folder of step 1."), brief);
   for (const x of ["<P4>", "<SCRIPT>", "<DUMP>", "<COUNT>", "<ID>"]) assert.ok(!brief.includes(x), x);
-  assert.ok(!r.lines.includes(COMMENTS));
   const ws = writesOf(r.lines).flat();
   assert.deepEqual(ws.map((w) => [w.op, w.collection, w.doc_id]), [["set", "meta", "status"]]);
   assert.deepEqual(statusOut(r).watch, { started: T0, until: T14 });
@@ -2847,27 +2875,25 @@ ok("ack ledger: the watcher's waiting --count looks at sent batches only and doe
     assert.ok(r.lines[0].startsWith("batches ") && !r.text.includes("b-f") && !r.text.includes("[handled elsewhere]"), r.text);
   } finally { process.env.BOARD_NOW = "2026-02-01T12:00:00Z"; }
 });
-ok("watch: both uses the interval and the run time of the config and prints the comments line", () => {
-  let r = cmd(wakeBoard({ mode: "both" }), "watch");
-  assert.equal(r.lines[0], startLine("both", 900, 32, "2026-02-01T20:00:00+00:00"));
-  assert.equal(r.lines[r.lines.indexOf("--- end") + 1], COMMENTS);
-  r = cmd(wakeBoard({ mode: "both", poll_seconds: 600, poll_limit: 6 }), "watch");
-  assert.equal(r.lines[0], startLine("both", 600, 6, "2026-02-01T13:00:00+00:00"));
+ok("watch: poll uses the interval and the run time of the config and prints no comments line", () => {
+  const r = cmd(wakeBoard({ mode: "poll", poll_seconds: 600, poll_limit: 6 }), "watch");
+  assert.equal(r.lines[0], startLine("poll", 600, 6, "2026-02-01T13:00:00+00:00"));
+  assert.ok(!r.lines.some((l) => /^comments:/.test(l)), "no comments line");
 });
 ok("watch: a poll mode has no default interval and no default run time; the board is not watched until both are given", () => {
-  for (const wake of [{ mode: "poll" }, { mode: "both" }, { mode: "poll", poll_seconds: 300 }, { mode: "both", poll_limit: 5 }]) {
+  for (const wake of [{ mode: "poll" }, { mode: "poll", poll_seconds: 300 }, { mode: "poll", poll_limit: 5 }]) {
     const b = fresh();
     cfgOf(b, (c) => { c.wake = wake; });
     const ck = cmd(b, "check", "--url", URL1);
     assert.equal(ck.code, 1, JSON.stringify(wake));
-    assert.ok(ck.lines.some((l) => /^problem: config wake\.poll_(seconds|limit): required when wake\.mode is (poll|both); there is no default/.test(l)), ck.text);
+    assert.ok(ck.lines.some((l) => /^problem: config wake\.poll_(seconds|limit): required when wake\.mode is poll; there is no default/.test(l)), ck.text);
     const w = cmd(b, "watch");
     assert.equal(w.code, 1);
     assert.ok(/config wake\.poll_(seconds|limit): required when wake\.mode is/.test(w.text), w.text);
     assert.equal(fs.existsSync(path.join(b.board, "watch.json")), false, "no watch file");
   }
   // The page reads such a config as a mode with no poll.
-  assert.deepEqual([P.wakePlan({ mode: "poll" }).mode, P.wakePlan({ mode: "both", poll_seconds: 600 }).mode], ["off", "comment"]);
+  assert.deepEqual([P.wakePlan({ mode: "poll" }).mode, P.wakePlan({ mode: "comment" }).mode, P.wakePlan({ mode: "both", poll_seconds: 600, poll_limit: 5 }).mode], ["off", "off", "off"], "an unknown mode is off, also a removed one");
 });
 ok("watch: a window over 24 hours is refused unless --long, which is for a clear request of the operator", () => {
   const long = { mode: "poll", poll_seconds: 3600, poll_limit: 25 };
@@ -2886,12 +2912,9 @@ ok("watch: a window over 24 hours is refused unless --long, which is for a clear
   assert.equal(cmd(b, "watch").code, 0);
   assert.equal(cmd(wakeBoard({ mode: "poll", poll_seconds: 300, poll_limit: 24 }), "watch", "--long").code, 0);
 });
-ok("watch: wake off and wake comment start no watcher; the comment line says that a comment starts no turn in a normal local session", () => {
+ok("watch: wake off starts no watcher", () => {
   const off = cmd(wakeBoard({ mode: "off" }), "watch");
   assert.equal(off.lines[0], "wake off: start no watcher. Read the board at the start of the session and when the operator asks.");
-  const c = cmd(wakeBoard({ mode: "comment" }), "watch");
-  assert.ok(c.lines[0].startsWith("wake comment: start no watcher. A comment on the board starts no turn in a normal local session"), c.lines[0]);
-  assert.equal(c.lines[1], COMMENTS);
   const none = fresh(), r = cmd(none, "check", "--url", URL1);
   assert.equal(r.code, 0, r.text);
   assert.equal(cmd(none, "watch").lines[0], "wake off: start no watcher. Read the board at the start of the session and when the operator asks.", "no wake in the config is off");
@@ -2921,9 +2944,9 @@ ok("watch: after a batch report or a dead watcher a new one starts", () => {
   assert.equal(r.lines[0], startLine("poll", 300, 24, "2026-02-01T17:00:00+00:00"));
 });
 ok("watch: at the poll limit it ends the window once and starts none; only watch --restart starts a new one", () => {
-  for (const mode of ["poll", "both"]) {
-    const b = pollStarted(mode), lim = limitLine(mode, b), tail = mode === "both" ? [COMMENTS] : [];
-    setWatch(b, { poll: mode === "poll" ? 24 : 32 });
+  for (const mode of ["poll"]) {
+    const b = pollStarted(mode), lim = limitLine(mode, b), tail = [];
+    setWatch(b, { poll: 24 });
     const was = state(b).status;
     atNow("2026-02-01T14:05:00Z", () => {
       const r = cmd(b, "watch");
@@ -2942,8 +2965,8 @@ ok("watch: at the poll limit it ends the window once and starts none; only watch
       assert.equal(fs.readFileSync(b.wf, "utf8"), before, "sync and ack leave the watch file");
       assert.deepEqual(cmd(b, "watch").lines, [lim].concat(tail, ["no writes"]));
       const rs = cmd(b, "watch", "--restart");
-      const until = mode === "poll" ? "2026-02-01T16:05:00+00:00" : "2026-02-01T22:05:00+00:00";
-      assert.equal(rs.lines[0], startLine(mode, mode === "poll" ? 300 : 900, mode === "poll" ? 24 : 32, until));
+      const until = "2026-02-01T16:05:00+00:00";
+      assert.equal(rs.lines[0], startLine(mode, 300, 24, until));
       assert.equal(rs.lines.includes("--- brief"), true);
       assert.deepEqual(statusOut(rs).watch, { started: "2026-02-01T14:05:00+00:00", until });
       assert.deepEqual([watchJson(b).poll, "ended" in watchJson(b)], [0, false]);
@@ -3136,11 +3159,8 @@ ok("watch --restart: before until at the limit it starts one; inside a running w
   assert.deepEqual(cmd(b, "watch", "--restart").lines, ["wake off: start no watcher. Read the board at the start of the session and when the operator asks.", "no writes"]);
   assert.equal(fs.existsSync(b.wf), false);
 });
-ok("watch: comment and off start no watcher", () => {
-  let b = wakeBoard({ mode: "comment" });
-  assert.deepEqual(cmd(b, "watch").lines, ["wake comment: start no watcher. A comment on the board starts no turn in a normal local session: read the board at the start of the session and when the operator asks.", COMMENTS, "no writes"]);
-  assert.equal(fs.existsSync(b.wf), false);
-  b = wakeBoard({ mode: "off" });
+ok("watch: off starts no watcher and writes nothing", () => {
+  const b = wakeBoard({ mode: "off" });
   assert.deepEqual(cmd(b, "watch").lines, ["wake off: start no watcher. Read the board at the start of the session and when the operator asks.", "no writes"]);
   assert.equal(fs.existsSync(b.wf), false);
 });
@@ -4666,6 +4686,10 @@ ok("--reply: a reply of another read cannot pin the files of this dump (the data
   // the text form of the same read is refused the same way
   const txt = pinWith(dump(b.db, other, { builtin: true }).join("\n"));
   assert.deepEqual([txt.code, /^cards\/main: the dump has no whole-number version/.test(txt.lines[0])], [1, true], txt.text);
+  // The hint belongs to the call that gave the reply: the next call in the same process, with no reply, carries none.
+  fs.writeFileSync(b.state, st0);
+  const bare = cmd(b, "adopt", "--dump", b.dump, "--dumped");
+  assert.deepEqual([bare.code, /^cards\/main: the dump has no whole-number version/.test(bare.lines[0]), /match no file of this dump folder/.test(bare.text)], [1, true, false], bare.text);
   // the object of the read that saved into this dump pins it
   const ok1 = pinWith(first.map((o) => JSON.stringify(o)).join("\n") + "\n");
   assert.equal(ok1.code, 0, ok1.text);

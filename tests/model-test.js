@@ -44,7 +44,7 @@ ok("states: open, unsent, sent, waiting on agent, changed, closed; counts come f
   assert.deepEqual(plain(["o", "u", "s", "q", "c", "x", "n", "a"].map((id) => P.stateOf(P.items.get(id)))),
     ["open", "unsent", "sent", "waiting", "changed", "closed", "sent", "open"], "answered is no status");
   assert.deepEqual(plain(["o", "u", "s", "q", "c", "x", "n", "a"].map((id) => P.isDone(P.items.get(id)))), [false, false, true, false, false, true, true, false]);
-  assert.equal(P.openCount(), 3);
+  assert.equal(P.needCount() + P.infoCount(), 3);
   assert.equal(P.unsentCount(), 1);
 });
 ok("needs you: active cards that are open or changed and not of kind info; open info cards count apart", () => {
@@ -54,7 +54,7 @@ ok("needs you: active cards that are open or changed and not of kind info; open 
   const need = (id) => P.needsYou(P.items.get(id));
   assert.deepEqual(["o", "i", "i2", "act", "u", "s", "c", "ic", "x", "ix", "k"].map(need), [true, false, false, true, false, false, true, false, false, false, true],
     "an unknown kind reads as the default kind, a decision");
-  assert.deepEqual([P.needCount(), P.infoCount(), P.openCount()], [4, 2, 6], "the open count is the sum of both");
+  assert.deepEqual([P.needCount(), P.infoCount()], [4, 2]);
   assert.deepEqual([P.isInfo(P.items.get("i")), P.isInfo(P.items.get("o")), P.isInfo(P.items.get("k"))], [true, false, false]);
   assert.deepEqual(["decision", "action", "info"].map(P.kindClass), ["", " now", ""], "the kind tag of an info card is plain");
   // A snoozed card and a card set to Not ours need nobody now.

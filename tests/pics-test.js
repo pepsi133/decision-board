@@ -204,14 +204,13 @@ function boxPage(o) {
       delete: () => { calls.push(["delete", id]); return Promise.resolve(); } };
   } };
   const extra = cut("  var assets = null, freshIds", "  // Decode, shrink to PICS.side") + cut("  // One picture from the file to an uploaded reference", "  // The row under a note field") +
-    cut("  // ---- the note box. A picture pasted", "  // \"Keep as a note\"") + cut("  function sendGroup(s)", "  // ---- wake: Send posts") + cut("  function send() {", "  // ---- reads.");
+    cut("  // ---- the note box. A picture pasted", "  // \"Keep as a note\"") + cut("  function sendGroup(s)", "  // ---- reads.");
   const el = (k) => ({ get value() { return fields.v; }, set value(x) { fields.v = x; }, get textContent() { return fields[k] || ""; }, set textContent(x) { fields[k] = x; } });
-  const ctx = load({ db, enqueue: (k, fn) => Promise.resolve().then(fn), lastDoc: new Map(), wakeMine: new Map(), wakeSeq: 0, noteItem: "", cards: new Map([["c1", {}]]),
+  const ctx = load({ db, enqueue: (k, fn) => Promise.resolve().then(fn), lastDoc: new Map(), noteItem: "", cards: new Map([["c1", {}]]),
     msgs, deleted, uploads, st, hold, Blob, sending: false,
     setTimeout: (fn, ms) => { timers.push({ fn, ms, on: true }); return timers.length; }, clearTimeout: (i) => { if (timers[i - 1]) timers[i - 1].on = false; },
     URL: { createObjectURL: () => "blob:" + (++st.n), revokeObjectURL: (u) => revoked.push(u) },
     showMsg: (m) => msgs.push(m), schedule: () => { st.sched = (st.sched || 0) + 1; }, render: () => {}, ready: () => true, flushAll: () => Promise.resolve([]),
-    wakeAnchor: () => Promise.resolve(null), wakeAgent: () => Promise.resolve("none"), sentOutcome: () => {},
     $: (id) => (id === "newnote" ? el("v") : id === "notestate" ? el("state") : el("x")),
     saveResponse: (id, op) => { const r = Object.assign({}, ctx.resp.get(id) || { choice: "", note: "" }); const l = op(ctx.picsOf(r)); if (l.length) r.pics = l; else delete r.pics; ctx.resp.set(id, ctx.coerce("response", r)); return after("resp"); },
     idStamp: () => "S" + (++st.n), nowStamp: () => "T", rid: () => "r", errText: (e) => String((e && e.message) || e) }, extra);

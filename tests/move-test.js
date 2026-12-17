@@ -123,7 +123,7 @@ ok("Assign counts only once sent, like Close: an unsent Assign changes no move, 
   const mv = (id) => P.moveOf(P.items.get(id));
   assert.deepEqual(ids.map((id) => mv(id).who), ["you", "you", "you", "you"], "an unsent Assign leaves the card your move");
   assert.deepEqual(ids.map((id) => mv(id).why), Array(4).fill("Waits for your answer"));
-  assert.deepEqual([P.needCount(), P.infoCount(), P.openCount()], [4, 0, 4], "an unsent Assign changes no count");
+  assert.deepEqual([P.needCount(), P.infoCount()], [4, 0], "an unsent Assign changes no count");
   assert.deepEqual(ids.map((id) => P.cardState(P.items.get(id))), ["active", "active", "active", "active"], "an unsent Not ours hides nothing");
   assert.deepEqual(ids.map((id) => P.ctlDone(P.items.get(id))), [false, false, false, false]);
   assert.equal(P.ctlNote(P.items.get("no"), "2026-11-13"), "", "an unsent Not ours has no banner");

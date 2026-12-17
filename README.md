@@ -103,19 +103,12 @@ A note write that never ends keeps its pictures as "Saving" until the page is re
 |---|---|---|---|
 | `off` (default) | the agent reads the board at the start of a session and when you tell it to | none | one full read |
 | `poll` | a background watcher on a cheap model; `poll_seconds` and `poll_limit` are required, there is no default | 3 watcher tool calls per poll, each poll queries the batches that wait | the watcher's report, then one full read |
-| `comment` | Send posts a short comment to Claude; if the page cannot post it, a bar at the top says so and shows a Wake the agent button | none | one full read, when the comment reaches a session |
-| `both` | a comment, and a poll that catches a missed one; both poll values required | as `poll` | one full read; a poll that sees the same batch adds a read that finds nothing |
 
-A comment does not start a turn in a normal local session (the claude-artifacts MCP server attached), so `comment` does not wake such a
-session and nothing here promises an instant wake. `poll` is the way to be told while a session stays open. A poll needs the interval and the
-number of polls in the config, for example `{"wake": {"mode": "poll", "poll_seconds": 300, "poll_limit": 24}}` (2 hours). Their product is the maximum run time; over
-24 hours the script refuses to start the watcher unless you run `watch --long`, and the agent does that only on your clear request. A board that never
-named a mode used to be `comment` and is `off` now; a config that names `poll` or `both` without both values is refused by `check` and `watch` until it names them.
+Send saves the batch and posts no comment. The line under Send says what happens next: with `off` it tells you to tell the agent in chat to read the board, with `poll` it names the poll interval. A comment from the page started a new claude.ai chat on the Android app and never reached the terminal session, so the comment wake was removed. `poll` is the way to be told while a session stays open. A poll needs the interval and the
+number of polls in the config, for example `{"wake": {"mode": "poll", "poll_seconds": 300, "poll_limit": 24}}` (2 hours). Their product is the maximum run time. Over
+24 hours the script refuses to start the watcher unless you run `watch --long`, and the agent does that only on your clear request. A config that names `poll` without both values is refused by `check` and `watch` until it names them. A config that names `comment` or `both` is refused too: set `poll` or `off`.
 
-The comment text is a bell with no instruction in it ("Board bell for the terminal session that owns this board. Nothing to do here: do not reply, do not
-read or change the board."), so an automatic replier has nothing to act on. A page published before 1.9 posts the older text; the session handles both alike.
-
-Upgrading: a page published before 1.9 keeps the old default (`comment`) and the old wake text until it is republished. `check` reports a stale page: run it, then republish as it says.
+Upgrading: a page published before 1.10 still posts the wake comment until it is republished, and its Wake the agent button and bar stay. `check` reports a stale page: run it, then republish as it says. The published page asks for no comment capability any more, so a new publish can leave `comments` out of the capabilities. A `meta/wake` document in the database is ignored.
 
 ### Ack ledger
 
@@ -145,7 +138,7 @@ You can also comment on one card without Send: select text inside the card, writ
 Each watcher tool call is a model turn, and the watcher's context grows over its run. The figures count calls,
 not measured tokens. When a watcher reaches its poll limit it stops, and no new watcher starts until you ask the
 agent to watch again; the status strip then shows that the window ended. The strip shows the window of the
-last watcher the agent started; it does not prove that the watcher still runs. A page that cannot post comments says so after a Send: the agent republishes it ("Change the page" in `references/build.md`).
+last watcher the agent started. It does not prove that the watcher still runs.
 
 ## Layout
 
@@ -300,4 +293,4 @@ On a new board, with a phone and the terminal session side by side:
 4. Ask the agent to close a card with `close <id> --result 'done'` with no batch waiting. The card shows
    "Result: done".
 5. Turn the phone off for a minute, send again, turn it on. The batch still arrives and nothing is sent twice.
-6. In the database, `meta/wake` holds `mode` and `last`, the time of the last wake the page sent.
+6. Press Send. The line under the button says "Saved. Tell the agent in chat to read the board." (or names the poll), and no comment appears on the artifact.

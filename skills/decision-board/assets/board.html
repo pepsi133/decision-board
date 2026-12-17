@@ -81,12 +81,6 @@ h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.01em; }
 .counts button.need[aria-disabled="true"] { cursor: default; border-color: transparent; background: none; padding-left: 0; }
 .counts .need.on b { color: var(--now); }
 .counts .info { color: var(--muted); }
-/* The bar for "answers saved, agent not woken". Off, it stays in the page as an empty status line that takes no room. */
-.wakebar:not(.on) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.wakebar.on { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 10px; border: 1px solid var(--soon); border-radius: 6px; background: var(--soon-bg); color: var(--soon); font-weight: 600; overflow-wrap: anywhere; }
-.wakebar button { min-height: 44px; padding: 6px 16px; background: var(--now); color: var(--surface); border-color: var(--now); font-weight: 600; }
-.wakebar button:hover:not(:disabled) { background: var(--now); filter: brightness(1.08); }
-.wakebar button:focus-visible { outline-color: var(--fg); }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .mono { font-family: var(--mono); font-size: 12px; }
@@ -259,7 +253,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   #needbox, button.link, .rich .pre .copy, .draft .dcopy, .tab, .chip[aria-pressed], .ctl select, .ctl button, .snz button, .snz input, .bfold > summary, .grp > summary, details > summary { min-height: 44px; }
   button.link, .rich .pre .copy, .draft .dcopy, .chip[aria-pressed] { min-width: 44px; }
   details > summary { align-content: center; }
-  #refresh, #send, #wake, #waketop, #addnote, .slimrow .open, .opt { min-height: 44px; }
+  #refresh, #send, #addnote, .slimrow .open, .opt { min-height: 44px; }
 }
 .picrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; min-width: 0; }
 .pickpic { position: relative; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 44px; min-width: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); cursor: pointer; }
@@ -277,7 +271,6 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
 
 <header class="bar">
   <div class="in">
-    <div id="wakebar" class="wakebar"><button id="waketop" type="button" hidden>Wake the agent</button><span id="waketext" role="status"></span></div>
     <div class="row">
       <h1 id="ttl" class="grow">Decision board</h1>
       <span id="sync" class="small muted" aria-live="polite">Loading</span>
@@ -288,9 +281,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       <span id="lastbatch" class="small muted grow"></span>
       <span id="refreshed" class="small muted"></span>
       <button id="send" class="primary" type="button" disabled>Send (0)</button>
-      <button id="wake" type="button" hidden>Wake the agent</button>
     </div>
-    <div id="wakestate" class="small muted" aria-live="polite"></div>
+    <div id="sentnote" class="small muted" aria-live="polite"></div>
   </div>
 </header>
 
@@ -340,8 +332,6 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   // Launch keys show on a device only when its switch is on. Without a stored choice a device with a mouse starts on, a phone off.
   var LKEY = "decision-board-launch-v1", launchOn = false;
   var nowKey = null;
-  // The comments capability, the meta/wake document (the thread every wake writes into) and the notice under Send.
-  var comments = null, commentsOff = false, wakeDoc = null, wakeOutcome = "", wakePress = false, wakeTimer = 0;
   // The state a lingering card keeps, or "" (read by cardState in "pure").
   function lingerOf(id) { var x = lingerUntil.get(id); return x && x.until > clockMs() ? x.state : ""; }
   var inflight = new Map();   // itemId -> number of writes in flight
@@ -436,7 +426,6 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     bkeep: { assign: "S", dismiss: "S", done: "S" },
     status: { now: "s", next: "l", waiting: "s", updated: "d", watch: "o:watch" },
     watch: { started: "d", until: "d" },
-    wake: { thread: "s", updated: "d", mode: "s", last: "d" },
     // kept: true on the note that "Keep as a note" made. A note that the operator typed never has it.
     note: { id: "s", text: "t", item: "s", created: "d", sent: "b", batch: "s", kept: "b", pics: "P" },
     guide: { id: "s", kind: "s", title: "s", body: "g", sections: "a:section", status: "s", created: "d", updated: "d", item: "s" },
@@ -451,7 +440,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     revBound: ["snooze", "dismiss", "close", "done"],
     placeKeys: ["assign", "dismiss", "done"],
     personRe: /^[a-z0-9][a-z0-9_-]{0,39}$/,
-    wakeModes: ["poll", "comment", "both", "off"],
+    wakeModes: ["poll", "off"],
     labels: ["Before", "Now", "Suggested", "Why", "Risk", "Your answer"]
   };
   function own(o, k) { return o != null && Object.prototype.hasOwnProperty.call(o, k); }
@@ -692,10 +681,9 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     var w = isObj(raw) ? raw : {}, mode = SCHEMA.wakeModes.indexOf(w.mode) >= 0 ? w.mode : DEFAULTS.wake.mode;
     // A poll has no default interval and no default run time: a poll mode without both values is not a poll (the script's check names the problem).
     var secs = intIn(w.poll_seconds, 60, 86400, 0), lim = intIn(w.poll_limit, 1, 1000, 0);
-    if ((mode === "poll" || mode === "both") && !(secs && lim)) mode = mode === "both" ? "comment" : "off";
-    var poll = mode === "poll" || mode === "both";
-    return { mode: mode, comment: mode === "comment" || mode === "both", poll: poll,
-      poll_seconds: poll ? secs : 0, poll_limit: poll ? lim : 0 };
+    if (mode === "poll" && !(secs && lim)) mode = "off";
+    var poll = mode === "poll";
+    return { mode: mode, poll: poll, poll_seconds: poll ? secs : 0, poll_limit: poll ? lim : 0 };
   }
   function normConfig(raw) {
     var c = isObj(raw) ? raw : {};
@@ -1359,63 +1347,15 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   function durText(s) { return s < 120 ? s + " s" : s < 7200 ? Math.round(s / 60) + " min" : Math.round(s / 3600) + " h"; }
   // How the agent learns of a Send, and the window of its last watcher.
   function wakeLine(plan, watch, nowMs, fmtTime) {
-    if (plan.mode === "off") return "Wake: off. Tell the agent to read the board.";
-    if (plan.mode === "comment") return "Wake: a comment on Send";
+    if (plan.mode === "off") return "Wake: off. Tell the agent in chat to read the board.";
     var u = watch ? stampMs(watch.until) : -Infinity;
     var part = u > nowMs ? ", watcher planned until " + fmtTime(watch.until) : u !== -Infinity ? ", watcher window ended " + fmtTime(watch.until) : ", no watcher started";
-    return (plan.mode === "poll" ? "Wake: poll every " : "Wake: a comment on Send, and a poll every ") + durText(plan.poll_seconds) + part;
+    return "Wake: poll every " + durText(plan.poll_seconds) + part;
   }
-  // The remedy phrases of a wake that did not go out. The line under Send (wakeNotice) and the bar at the top
-  // (wakeOwedText) both take them from here, so the two cannot drift.
-  var WAKE_TAP = "tap Wake the agent";
-  var REMEDY = { gesture: "click outside the board, wait a few seconds, then " + WAKE_TAP, consent: "allow comments from this page, then " + WAKE_TAP,
-    many: "too many wakes just now", minute: WAKE_TAP + " in a minute", notReady: "The wake is not ready yet: tap Wake in a moment.",
-    noSession: "No agent session takes comments here", tell: "tell the agent to read the board" };
-  function capFirst(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
-  function pollPicks(plan) { return "the poll every " + durText(plan.poll_seconds) + " picks it up"; }
-  // The line under Send for a wake outcome. press: the outcome came from the Wake button, so no batch went out in that press.
-  function wakeNotice(plan, outcome, press) {
-    if (plan.mode === "off") return "Sent. Tell the agent to read the board.";
-    if (plan.mode === "poll") return "Sent. The watcher picks it up within " + durText(plan.poll_seconds) + ".";
-    var both = plan.mode === "both";
-    if (outcome === "no_capability") return both
-      ? "Sent. This page cannot post comments: ask the agent to republish it. " + capFirst(pollPicks(plan)) + "."
-      : "Sent. This page cannot post comments: ask the agent to republish it, and to read the board.";
-    if (outcome === "not_ready") return "Not ready yet. Try again in a moment.";
-    if (outcome === "not_ready_sent") return "Sent. " + REMEDY.notReady;
-    if (outcome === "sent") return "Sent. A comment was posted; it wakes a session that listens for comments.";
-    if (outcome === "sent_time_unsaved") return "Sent. A comment was posted; it wakes a session that listens for comments. The wake time was not saved.";
-    if (outcome === "sent_unsaved") return "Sent. A comment was posted; it wakes a session that listens for comments. The thread was not saved, so the next wake starts a new one.";
-    if (outcome === "mark_sent") return "Sent, but some answers were not marked sent. A comment was posted; it wakes a session that listens for comments.";
-    // gesture: the platform refused a comment that came too soon after the last key or click inside the page.
-    if (outcome === "gesture") return (press ? "" : "Sent. ") + "The wake comment did not go out. " + capFirst(REMEDY.gesture) + (press ? " again." : ".");
-    if (outcome === "consent_required") return (press ? "" : "Sent. ") + capFirst(REMEDY.consent) + ".";
-    if (outcome === "rate_limited") return (press ? "" : "Sent. ") + capFirst(REMEDY.many) + "; " + REMEDY.minute + ".";
-    return "Sent. " + REMEDY.noSession + "; " + (both ? pollPicks(plan) : REMEDY.tell) + ".";
+  // The line under Send after a batch was saved. Send posts no comment: the operator tells the agent in chat, or a poll picks the batch up.
+  function sentNotice(plan) {
+    return plan.mode === "poll" ? "Saved. The watcher picks it up within " + durText(plan.poll_seconds) + "." : "Saved. Tell the agent in chat to read the board.";
   }
-  // The line of the bar at the top while a batch waits and no wake comment went out for it.
-  // It starts with WAKE_OWED_HEAD and then names what to do for the last outcome of a wake in this visit. With no
-  // outcome, as after a reload, it says to tap Wake. tries: the refused presses on Wake since the Send. Each one
-  // changes the line, so the operator sees that the press was taken and a screen reader says the line again.
-  var WAKE_OWED_HEAD = "Saved. The agent does not know yet";
-  function wakeOwedText(plan, outcome, tries) {
-    var pre = tries > 0 ? "Not sent yet" + (tries > 1 ? ", " + tries + " tries" : "") + ". " : "", rest;
-    if (outcome === "gesture") rest = ": " + REMEDY.gesture + ".";
-    else if (outcome === "consent_required") rest = ": " + REMEDY.consent + ".";
-    else if (outcome === "rate_limited") rest = ": " + REMEDY.many + ". " + capFirst(REMEDY.minute) + ".";
-    else if (outcome === "not_ready" || outcome === "not_ready_sent") rest = ". " + REMEDY.notReady;
-    else if (["", "sent", "sent_unsaved", "sent_time_unsaved", "mark_sent", "none", "no_capability"].indexOf(outcome) >= 0) rest = ": " + WAKE_TAP + ".";
-    else rest = ". " + REMEDY.noSession + ": " + (plan.mode === "both" ? pollPicks(plan) : REMEDY.tell) + ".";
-    return pre + WAKE_OWED_HEAD + rest;
-  }
-  // A batch waits for a wake: its status is sent and it is not older than the last wake comment (last, a stamp or "").
-  // Instants, never text. A batch of the same instant as the wake waits. A batch with an unreadable time does not count.
-  function wakeOwed(list, last) {
-    var at = stampMs(last);
-    return list.some(function (b) { var made = stampMs(b.created); return b.status === "sent" && made !== -Infinity && made >= at; });
-  }
-  // The text of the wake comment: never an answer, a batch id or a card.
-  var WAKE_TEXT = "Board bell for the terminal session that owns this board. Nothing to do here: do not reply, do not read or change the board.";
 
   // ---- visibility
   function stateOf(it) {
@@ -1495,7 +1435,6 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   }
   // A card with an answer and a control counts once.
   function unsentCount() { var s = sendable(), ids = Object.create(null); s.r.concat(s.c).forEach(function (x) { ids[x.itemId] = true; }); return Object.keys(ids).length + s.n.length; }
-  function openCount() { var n = 0; items.forEach(function (it) { var s = stateOf(it); if ((s === "open" || s === "changed") && cardState(it) === "active") n++; }); return n; }
 
   // ---- keep as a note. One tap on a card adds a free note about that card, with no typing. The text names the card,
   // so the note stands alone in the batch. It is a note in the notes collection, never an answer to the card.
@@ -1830,15 +1769,15 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     c.panel = h("div", { class: "panel", hidden: true }, c.dismissRow, c.closeRow, c.tagWrap);
   }
   // The control a patch came from: the key Undo is placed by.
-  var UNDO_AT = ["done", "assign", "snooze", "dismiss", "close"];
+  var UNDO_AT = ["done", "snooze", "dismiss"];
   function undoAt(patch) { return UNDO_AT.filter(function (k) { return own(patch, k); })[0] || ""; }
   // Put the Undo of a card directly after the control that made the lingering change: the Done box in the title row,
-  // the Assign select, the Snooze button, or the Dismiss or Close switch. The DOM moves only when the place changes.
+  // the Snooze button, or the Dismiss switch. The DOM moves only when the place changes.
   // A card has one Undo, for its latest change; two cards can each show their own. When the control sits in a hidden
   // part of the card (the edit panel was closed during the linger), the Undo stands in the banner line beside the
   // state text, and moves back beside the control when that part shows again. In the row of Assign and Snooze an
   // Undo that wrapped to the next line is moved in under its control (again on a resize: the wiring calls placeUndo).
-  function undoAnchor(c) { return { done: c.gut, assign: c.assign, snooze: c.snzBtn, dismiss: c.dismissSw, close: c.closeSw }[c.undoAt] || null; }
+  function undoAnchor(c) { return { done: c.gut, snooze: c.snzBtn, dismiss: c.dismissSw }[c.undoAt] || null; }
   function placeUndo(c) {
     var u = c.undoBtn, at = undoAnchor(c), e;
     if (u.hidden || !at || !at.parentNode) return;
@@ -1861,10 +1800,10 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     for (var e = el; e; e = e.parentNode) if (e.hidden) return false;
     return true;
   }
-  // Focus the control of an Undo key (the Done box, the Assign select, the Snooze button, a switch) when it shows;
+  // Focus the control of an Undo key (the Done box, the Snooze button, the Dismiss switch) when it shows;
   // true when it did.
   function ctlFocus(c, at) {
-    var el = { done: c.doneBox, assign: c.assign, snooze: c.snzBtn, dismiss: c.dismissSw, close: c.closeSw }[at];
+    var el = { done: c.doneBox, snooze: c.snzBtn, dismiss: c.dismissSw }[at];
     if (!el || !isShown(el)) return false;
     try { el.focus({ preventScroll: true }); } catch (e) {}
     return true;
@@ -2169,16 +2108,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     $("settings").textContent = cfg.settings; $("settings").hidden = !cfg.settings;
     $("launchsw").hidden = !Array.from(items.values()).some(function (it) { return validLaunch(it).length; });
     $("launchdev").checked = launchOn;
-    // The bar at the top: answers are saved and the agent was not woken. While it shows, it has the one Wake button
-    // and the one message: the button beside Send and the line under Send are away. A focus on its button moves on when it goes.
-    var owed = wakeWaiting(), top = $("waketop");
-    $("wake").hidden = owed || !(wakeOutcome === "gesture" || wakeOutcome === "consent_required" || wakeOutcome === "rate_limited" || wakeOutcome === "not_ready" || wakeOutcome === "not_ready_sent");
-    $("wakestate").textContent = wakeOutcome && !owed ? wakeNotice(cfg.wake, wakeOutcome, wakePress) : "";
-    if (!owed && !top.hidden && document.activeElement === top) $("needbox").focus();
-    $("wakebar").classList.toggle("on", owed);
-    top.hidden = !owed;
-    var owedText = owed ? wakeOwedText(cfg.wake, wakeLast, wakeTries) : "";
-    if ($("waketext").textContent !== owedText) $("waketext").textContent = owedText;
+    $("sentnote").textContent = sentNote;
     $("ttl").textContent = boardTitle(meta);
     document.title = boardTitle(meta).replace(/\s*\[DB\]\s*$/i, "") + " [DB]";
     $("newnote").placeholder = "A message to " + cfg.agent + " that is not tied to an item. It goes out with the next batch.";
@@ -2946,7 +2876,6 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     var w;
     try { w = db.doc("batches/" + bid).set(batchDoc(bid, made, s)); } catch (e) { w = Promise.reject(e); }
     return w.then(function () {
-      wakeMine.set(bid, { shown: false, gone: false, seq: wakeSeq });
       // One mark per card of the answers and the controls together.
       var byId = Object.create(null);
       s.r.forEach(function (x) { byId[x.itemId] = { x: x, ans: true }; });
@@ -2975,140 +2904,15 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       throw { stage: "batch", e: e };
     });
   }
-  // ---- wake: Send posts a short comment to Claude in the thread of meta/wake, when the config wake mode has comments.
-  // The anchor of a new thread, read at the start of the click (the gesture), before any await.
-  function wakeAnchor() {
-    return comments && typeof comments.anchorFor === "function" ? comments.anchorFor($("send")).catch(function () { return null; }) : Promise.resolve(null);
-  }
-  // The state "answers saved, agent not woken", for the bar at the top.
-  // wakeMine: the batches this page wrote for which it knows of no wake comment, batch id -> { shown: a live snapshot
-  // of the batches held it, gone: a later live snapshot did not, seq: the value of wakeSeq when the write of the batch
-  // ended }. wakeDone: the ids of the batches of this page that a wake comment covered in this visit.
-  // wokeAt: the time of the last comment of this page. wakeBusy: the wake calls in flight. wakeLoaded: meta/wake was read.
-  // wakeShown: the last answer of wakeWaiting. A Send or a wake in flight keeps it, so the bar does not show before the
-  // first try of a new batch, and does not leave while a press on its button is on the way.
-  var wakeMine = new Map(), wakeDone = new Set(), wokeAt = "", wakeBusy = 0, wakeLoaded = false, wakeShown = false;
-  // A wake comment of another device, as this page sees it happen. wakeSeq counts the live snapshots of meta/wake whose
-  // last differs from the last of the live snapshot before. The first live snapshot is the state at the load and counts
-  // nothing. A last that cannot be read counts nothing, and so does a last that this page wrote (wakeOwn). A read with
-  // get does not count and is not compared: it can be older than a live snapshot.
-  var wakeSeq = 0, wakeLiveMs = null, wakeOwn = new Set();
-  function wakeSeen(last) {
-    var ms = stampMs(last);
-    if (wakeLiveMs !== null && ms !== -Infinity && ms !== wakeLiveMs && !wakeOwn.has(ms)) wakeSeq++;
-    wakeLiveMs = ms;
-  }
-  // The live snapshots of the batches mark which batches of this page they held (next: the ids of one snapshot).
-  // A read with get marks nothing: it can be older than a live snapshot.
-  function wakeBatches(next) { wakeMine.forEach(function (m, id) { if (next.has(id)) m.shown = true; else if (m.shown) m.gone = true; }); }
-  // True while a batch waits and no wake comment went out for it, in a wake mode with comments, on a page that can
-  // post comments. Two rules, and neither hides a batch of this page by a compare of two clocks.
-  // A batch that this page wrote waits until one of these happens: a comment goes out here. The page sees meta/wake.last
-  // change in a live snapshot after the write of the batch ended (wakeSeq). The agent handles the batch. A live snapshot
-  // of the batches held the batch and a later one does not. A meta/wake.last that the page already held when it wrote the
-  // batch ends nothing, however new its time is: the clock of the other device can run ahead. Such an end also ends the
-  // notice under Send and its Wake button, so nothing here asks for a second wake.
-  // Every other sent batch, such as one that the page finds after a reload, waits while its created time is not older
-  // than meta/wake.last. That rule compares the clocks of two devices. It shows the bar after a wake when the clock of the
-  // device that woke runs behind. It shows no bar when that clock runs ahead of the clock of the device that sent, or
-  // when the wake went out just before the batch. A tolerance does not help: the wake of a Send follows its batch by
-  // about a second, so a tolerance wide enough for a wrong clock shows the bar after every Send that woke the agent.
-  function wakeWaiting() {
-    if (!cfg.wake.comment || commentsOff || (comments && typeof comments.sendToClaude !== "function")) return (wakeShown = false);
-    if (sending || wakeBusy) return wakeShown;
-    var mine = false, covered = false, last = wakeDoc ? wakeDoc.last : "", rest = [];
-    wakeMine.forEach(function (m, id) {
-      var b = batches.get(id);
-      if (wakeSeq > m.seq) { covered = true; wakeDone.add(id); wakeMine.delete(id); }
-      else if (m.gone || (b && isHandled(b))) wakeMine.delete(id);
-      else mine = true;
-    });
-    if (covered && !mine) { wakeOutcome = ""; wakeLast = ""; wakeTries = 0; wakeRefusedAt = 0; clearTimeout(wakeTimer); }
-    batches.forEach(function (b, id) { if (!wakeDone.has(id)) rest.push(b); });
-    return (wakeShown = mine || !!(wakeLoaded && loaded.batches && loaded.config && wakeOwed(rest, cmpStamp(wokeAt, last) > 0 ? wokeAt : last)));
-  }
-  // The wake comment; called only from a click handler (Send or Wake), with the promise of wakeAnchor. Resolves to an outcome of wakeNotice.
-  // auto: the call is the automatic retry of a click. Every other call is a press, and allows one retry again.
-  function wakeAgent(anchorP, auto) {
-    wakeBusy++;
-    if (auto !== true) wakeRetried = false;
-    return wakePost(anchorP).then(function (o) {
-      wakeBusy--;
-      wakeRefusedAt = o === "gesture" ? clockMs() : 0;
-      if (o === "sent" || o === "sent_unsaved" || o === "sent_time_unsaved") { wokeAt = nowStamp(); wakeMine.forEach(function (m, id) { wakeDone.add(id); }); wakeMine.clear(); }
-      else if (o === "none") wakeMine.clear();
-      schedule();
-      return o;
-    });
-  }
-  function wakePost(anchorP) {
-    if (!cfg.wake.comment) return Promise.resolve("none");
-    // No comments object yet: "not_ready" while the capability has not resolved, "no_capability" once it resolved absent.
-    if (!comments) return Promise.resolve(commentsOff ? "no_capability" : "not_ready");
-    if (typeof comments.sendToClaude !== "function") return Promise.resolve("unavailable");
-    return comments.canSendToClaude().then(function (v) {
-      if (v !== "available") return v;
-      var go = function (target) { return comments.sendToClaude(target).then(function (r) {
-          // meta/wake keeps the thread, when it was made (updated), the wake mode and the time of the last wake sent (last): a missed wake can be read from it.
-          var t = nowStamp(), same = wakeDoc && wakeDoc.thread === r.threadId;
-          wakeOwn.add(stampMs(t));
-          return db.doc("meta/wake").set({ thread: r.threadId, updated: same && wakeDoc.updated ? wakeDoc.updated : t, mode: cfg.wake.mode, last: t }).then(function () { return "sent"; }, function () { return same ? "sent_time_unsaved" : "sent_unsaved"; });
-        }); };
-      var fresh = function () { return anchorP.then(function (an) { if (!an) throw { code: "unavailable" }; return go({ anchor: an, text: WAKE_TEXT }); }); };
-      return (wakeDoc && wakeDoc.thread ? go({ threadId: wakeDoc.thread, text: WAKE_TEXT }).catch(function (e) { if (e && e.code === "not_found") return fresh(); throw e; }) : fresh());
-    }).catch(function (e) {
-      var c = e && e.code;
-      return c === "claude_unavailable" ? "gesture" : c === "consent_required" || c === "forbidden" || c === "rate_limited" ? c : "unavailable";
-    });
-  }
-  // One automatic retry. The platform refuses a comment that follows the last key or click in the page too closely
-  // (the outcome "gesture"). The operator's next click inside the board is a new gesture, so the page tries the
-  // comment once more from that click. The rules: only after a "gesture" refusal in this visit, and only while the
-  // bar at the top shows. Not within WAKE_RETRY_MS of the refusal, and not within WAKE_RETRY_MS of the key or click
-  // before this click, because a comment that comes sooner is refused again. One retry for each press on Send or Wake,
-  // so a refused retry starts no chain. No timer: the comment leaves only inside a click. Send, Wake and a link are
-  // not used: Send and Wake wake on their own, and a link opens another tab. The click itself goes on untouched.
-  // WAKE_RETRY_MS: the platform states no number and the notice says "a few seconds". 8 s is well above that.
-  var WAKE_RETRY_MS = 8000, wakeRefusedAt = 0, wakeRetried = false;
-  // The last key or pointer press, and the quiet time before it (the wiring calls noteInput in the capture phase).
-  var inputAt = 0, inputGap = Infinity;
-  function noteInput() { var t = clockMs(); inputGap = inputAt ? t - inputAt : Infinity; inputAt = t; }
-  function wakeRetry(e) {
-    var now = clockMs(), t = e && e.target, anchorP;
-    // The press of this click was noted a moment ago: the quiet time is the one before it. A click with no press
-    // that the page saw counts from the last input.
-    var quiet = now - inputAt < 1000 ? inputGap : now - inputAt;
-    if (!e || e.isTrusted !== true || !wakeRefusedAt || wakeRetried || sending || wakeBusy || !wakeWaiting()) return false;
-    if (now - wakeRefusedAt < WAKE_RETRY_MS || quiet < WAKE_RETRY_MS) return false;
-    if (t && t.closest && t.closest("#send, #wake, #waketop, a[href]")) return false;
-    wakeRetried = true;
-    anchorP = wakeAnchor();
-    wakeAgent(anchorP, true).then(function (o) { if (o !== "gesture") setWakeOutcome(o, true); });
-    return true;
-  }
-  // A plain notice clears after 30 s; a notice that shows the Wake button stays until the next press.
-  // press: true only from the Wake button; wakeNotice then leaves out "Sent."
-  // wakeLast: the outcome for the bar at the top, which the 30 s timer does not clear. wakeTries: the refused presses since the Send.
-  var wakeLast = "", wakeTries = 0;
-  function setWakeOutcome(o, press) {
-    wakeOutcome = o; wakePress = press === true; clearTimeout(wakeTimer);
-    wakeLast = o;
-    wakeTries = press === true && o !== "sent" && o !== "sent_unsaved" && o !== "sent_time_unsaved" ? wakeTries + 1 : 0;
-    if (o !== "gesture" && o !== "consent_required" && o !== "rate_limited" && o !== "not_ready" && o !== "not_ready_sent") wakeTimer = setTimeout(function () { wakeOutcome = ""; schedule(); }, 30000);
+  // ---- Send: the batch is saved and no comment goes out. The line under Send says how the agent learns of it.
+  var SENT_NOTE_MS = 30000, sentNote = "", sentTimer = 0;
+  function setSentNote(text) {
+    sentNote = text; clearTimeout(sentTimer);
+    if (text) sentTimer = setTimeout(function () { sentNote = ""; schedule(); }, SENT_NOTE_MS);
     schedule();
   }
-  // The outcome of the wake after a Send that went out: a wake that is not ready yet says the batch did go out.
-  function sentOutcome(o) { setWakeOutcome(o === "not_ready" ? "not_ready_sent" : o); }
-  // While the comments capability has not resolved 30 s after the page started, it counts as absent (commentsLate);
-  // a later resolve to a usable object replaces that (see the wiring).
-  var COMMENTS_WAIT_MS = 30000;
-  function commentsLate() {
-    if (comments || commentsOff) return;
-    commentsOff = true;
-    if (wakeOutcome === "not_ready" || wakeOutcome === "not_ready_sent") setWakeOutcome("no_capability");
-  }
   function send() {
-    var anchorP = wakeAnchor(), went = false;
+    var went = false;
     if (sending || !ready()) return;
     sending = true; render();
     // Pictures waiting in the note box go out too: Send first writes their note, as Add note does, or waits for the one on
@@ -3118,10 +2922,10 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       var s = sendable();
       if (box && !notes.has(box.id)) s.n.push(coerce("note", box));
       if (s.r.length + s.n.length + s.c.length) { went = true; return sendGroup(s); }
-    }).then(function () { showMsg(""); if (went) wakeAgent(anchorP).then(sentOutcome); }, function (x) {
+    }).then(function () { showMsg(""); if (went) setSentNote(sentNotice(cfg.wake)); }, function (x) {
       if (x && x.stage === "mark") {
         showMsg("Batch " + x.bid + " went out, but some answers were not marked sent: " + errText(x.e) + ". They can go out again.");
-        wakeAgent(anchorP).then(function (o) { sentOutcome(o === "sent" || o === "sent_unsaved" || o === "sent_time_unsaved" ? "mark_sent" : o); });
+        setSentNote(sentNotice(cfg.wake));
       } else if (x && x.stage === "batch") showMsg("Send failed, nothing went out: " + errText(x.e));
       else showMsg("Send failed: " + errText(x));
     }).then(function () { sending = false; schedule(); });
@@ -3153,7 +2957,6 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     }
     if (name === "batches") {
       if (isGet) map.forEach(function (held, id) { if (!next.has(id) && held.status === "sent") next.set(id, held); });
-      else wakeBatches(next);
     }
     map.clear();
     next.forEach(function (v, k) { map.set(k, v); });
@@ -3165,20 +2968,13 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   function applyMeta(d) { var x = d && d.exists ? d.data() : null; meta = isObj(x) ? x : null; schedule(); }
   function applyConfigDoc(d) { applyConfig(d && d.exists ? d.data() : null); loaded.config = true; if (noteWait) addNote(); schedule(); }
   function applyStatus(d) { var x = d && d.exists ? d.data() : null; agentStatus = isObj(x) ? coerce("status", x) : null; schedule(); }
-  // isGet: true for the answer of a get(). Every other call is a live snapshot.
-  function applyWake(d, isGet) {
-    var x = d && d.exists ? d.data() : null;
-    wakeDoc = isObj(x) ? coerce("wake", x) : null; wakeLoaded = true;
-    if (isGet !== true) wakeSeen(wakeDoc ? wakeDoc.last : "");
-    schedule();
-  }
   var COLS = [["cards", cardDocs], ["responses", resp], ["batches", batches], ["notes", notes], ["guides", guides]];
   function refresh() {
     if (!db) return;
     $("refresh").disabled = true;
     Promise.all(COLS.map(function (c) { return db.collection(c[0]).get().then(function (s) { applySnap(c[1], s, c[0], true); }); }))
-      .then(function () { return Promise.all([db.doc("meta/board").get(), db.doc("meta/config").get(), db.doc("meta/status").get(), db.doc("meta/wake").get()]); })
-      .then(function (d) { applyMeta(d[0]); applyConfigDoc(d[1]); applyStatus(d[2]); applyWake(d[3], true); })
+      .then(function () { return Promise.all([db.doc("meta/board").get(), db.doc("meta/config").get(), db.doc("meta/status").get()]); })
+      .then(function (d) { applyMeta(d[0]); applyConfigDoc(d[1]); applyStatus(d[2]); })
       .catch(function (e) { showMsg("Refresh failed: " + errText(e)); })
       .then(function () { $("refresh").disabled = false; });
   }
@@ -3195,13 +2991,10 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     db.doc("meta/board").onSnapshot(applyMeta, function () {});
     db.doc("meta/config").onSnapshot(applyConfigDoc, function () { applyConfigDoc(null); });
     db.doc("meta/status").onSnapshot(applyStatus, function () {});
-    db.doc("meta/wake").onSnapshot(applyWake, function () {});
   }
 
   // ---- wiring
   $("send").addEventListener("click", send);
-  $("wake").addEventListener("click", function () { var anchorP = wakeAnchor(); wakeAgent(anchorP).then(function (o) { setWakeOutcome(o, true); }); });
-  $("waketop").addEventListener("click", function () { var anchorP = wakeAnchor(); wakeAgent(anchorP).then(function (o) { setWakeOutcome(o, true); }); });
   $("refresh").addEventListener("click", refresh);
   $("needbox").addEventListener("click", goToNeed);
   $("addnote").addEventListener("click", addNote);
@@ -3218,10 +3011,6 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   // The last input kind, for the focus rules of Undo (byKey).
   document.addEventListener("keydown", function () { keyNav = true; }, true);
   document.addEventListener("pointerdown", function () { keyNav = false; }, true);
-  // The retry of a refused wake comment: the time of the last input, and the click that can carry the retry.
-  document.addEventListener("keydown", noteInput, true);
-  document.addEventListener("pointerdown", noteInput, true);
-  document.addEventListener("click", wakeRetry, true);
   // A resize or rotation moves a wrapped Undo: place every shown Undo again.
   window.addEventListener("resize", function () { cards.forEach(function (c) { if (c.undoBtn && !c.undoBtn.hidden) placeUndo(c); }); });
   document.addEventListener("visibilitychange", function () { if (!document.hidden) refresh(); });
@@ -3238,9 +3027,6 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       var ap = window.claude.use("assets");
       if (ap && ap.then) ap.then(function (a) { assets = a && typeof a.upload === "function" ? a : null; schedule(); }, function () { assets = null; });
     } catch (x) { assets = null; }
-    setTimeout(commentsLate, COMMENTS_WAIT_MS);
-    // A capability that resolves after the 30 s bound is still adopted: the next Send or Wake wakes as normal.
-    window.claude.use("comments").then(function (c) { comments = c || null; commentsOff = !c; }, function () { commentsOff = true; });
   } else { start(null); }
 })();
 </script>

@@ -1,0 +1,2 @@
+# The helper hash in launcher/helper-version.txt covers the bytes of these files, so their line ends must not depend on the clone.
+launcher/helper/** text eol=lf

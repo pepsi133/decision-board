@@ -109,7 +109,7 @@ ok("an unsent control is a label only; isDone: dismiss, done and not ours; not o
   assert.equal(P.cardState(j), "done");
   assert.equal(P.stateLabel(j), "sent");
   board([item("t")], { t: { controls: { rev: 1, tags_on: ["cost"] } } });
-  assert.equal(P.openCount(), 1);
+  assert.equal(P.needCount() + P.infoCount(), 1);
   board([item("d1"), item("d2"), item("o"), item("c", { status: "closed" })],
     { d1: { controls: { rev: 1, dismiss: true } }, d2: { controls: { rev: 1, done: true } }, o: { controls: { rev: 1, assign: "other" }, controls_sent: { rev: 1, assign: "other" } } });
   const ids = ["d1", "d2", "o"], get = (id) => P.items.get(id);
@@ -190,7 +190,7 @@ ok("Blocked on you, the tab counts and the Open count leave out snoozed, control
     { s: { controls: { rev: 1, snooze: "2099-01-01" } }, d: { controls: { rev: 1, dismiss: true } }, o: { controls: { rev: 1, assign: "other" }, controls_sent: { rev: 1, assign: "other" } } });
   const sorted = P.sortedItems();
   assert.deepEqual(plain(P.blockedList(sorted).map((it) => it.id)), ["p"]);
-  assert.equal(P.openCount(), 1);
+  assert.equal(P.needCount() + P.infoCount(), 1);
   assert.equal(P.tabCounts(sorted, P.isActive).all, 1);
 });
 ok("ctlNote and fmtDay", () => {

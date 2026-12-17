@@ -9,6 +9,12 @@ The helper is in the folder `launcher/` of this plugin, two levels above the ski
 operator installs it by `launcher/README.md`. Never run its install script or its uninstall script:
 tell the operator where the folder is.
 
+The helper has its own version, which is not the plugin version. It rises only when a file in `launcher/helper/`
+changes, and an installed copy does not change when the plugin does. The helper prints its version with
+`--version`, and `--compare <the plugin's helper file>` says whether the installed copy is older than the one the plugin
+ships. After a plugin update, when it is older, tell the operator to run the install script again. The steps are in
+`launcher/README.md`, "After a plugin update". `check` does not look at the helper.
+
 ## When to add one
 
 Add a launch key only when the operator gave you the name, or told you to use the names of the

@@ -171,7 +171,7 @@ function isWrapped(raw, file) {
   fail("unknown dump shape: " + shownPath(file) + " holds version and data beside other keys. Dump the board again");
 }
 // The version of a dumped document that a write pins. A missing or broken version stops the command.
-let replyMiss = false; // set by readDump: a --reply was given and it names no file of the dump
+let replyMiss = false; // set by readDump: a --reply was given and it names no file of the dump. run() resets it for each command.
 function pin(collection, id, ex) {
   if (!ex) return undefined;
   if (!Number.isInteger(ex.version) || ex.version < 1) fail(`${collection}/${qid(id)}: the dump has no whole-number version. Pass the reply of the dump call with --reply (a file: its document lines, or the JSON object that the tool returned, saved unchanged), save the whole database tool result as a .txt file in the dump (references/db-tools.md), or dump again; write nothing until then${replyMiss ? ". The paths in the reply you gave match no file of this dump folder: pass the reply of the read that saved these files, and the same folder path" : ""}`);
@@ -233,14 +233,15 @@ function toolReply(text, shown) {
 }
 // A document of the board is a few levels deep. A far deeper one would overflow the stack of a later step, so it is refused
 // here, measured without recursion.
-// The documents of the meta collection (references/data-model.md): config, status, wake, and board (read for the title fallback).
+// The documents of the meta collection (references/data-model.md): config, status, and board (read for the title fallback).
+// wake is no longer written: a board made before the comment wake was removed still holds the document, and a dump of meta/ must not be refused for it. It is never read.
 const META_IDS = ["config", "status", "wake", "board"];
 // The name of a dump document: a file is named after the document id (in a purged/<stamp> folder, the copy of a card is
 // named after the card, so cards/ has no fixed name here). The document's own name field (itemId for a
 // response, id for the others) must agree, so that a document saved under another name cannot stand in for it.
 function nameCheck(name, id, data, wrapperId, shown) {
   const key = name === "responses" ? "itemId" : "id";
-  if (name === "meta" && !META_IDS.includes(id)) return `${shown}: in meta/ the documents are ${META_IDS.map((x) => x + ".json").join(", ")}`;
+  if (name === "meta" && !META_IDS.includes(id)) return `${shown}: in meta/ the documents are config.json, status.json, board.json (and wake.json of an older board)`;
   for (const own of [data[key], wrapperId]) if (typeof own === "string" && own && own !== id) return `${shown}: the document names itself ${q(own)}, so the file is ${fname(own)}.json, not ${q(path.basename(shown))}`;
   return "";
 }
@@ -311,7 +312,7 @@ export function readDump(dir, only, reply = "") {
   let skipped = 0;
   const listed = replyVersions(reply);
   const root = path.resolve(dir) + path.sep;
-  replyMiss = reply.trim() !== "" && ![...listed.keys()].some((k) => k.startsWith(root));
+  if (reply.trim() !== "") replyMiss = ![...listed.keys()].some((k) => k.startsWith(root));
   for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
     const sub = path.join(dir, name);
     if (name === "out" || (only && name !== only) || !fs.statSync(sub).isDirectory()) continue;
@@ -786,7 +787,7 @@ class Run {
   }
   put(op, collection, doc_id, data, if_version, key, also, group) { this.needConfirmed(); this.writes.push({ w: { op, collection, doc_id, if_version }, data, key, also, group }); }
   // Rows [card, answer, note, day] appended to decisions.md, with the header when the file is new.
-  // dedupe: skip a row identical to the last row of the same card (a wake handled twice).
+  // dedupe: skip a row identical to the last row of the same card (a card comment delivered twice).
   logRows(rows, dedupe) {
     const file = path.join(this.dir, "decisions.md"), head = fs.existsSync(file) ? "" : "| Card | Answer | Note | Date |\n|---|---|---|---|\n";
     const line = (x) => "| " + x.map(cell).join(" | ") + " |\n";
@@ -2347,11 +2348,12 @@ function wakeProblems(raw) {
   if (v === undefined) return out;
   if (!P.isObj(v)) return ["config wake: not an object"];
   for (const k of Object.keys(v)) if (!["mode", "poll_seconds", "poll_limit"].includes(k)) out.push("config wake: unknown field " + q(k));
-  if (v.mode !== undefined && !S.wakeModes.includes(v.mode)) out.push("config wake.mode: not one of poll, comment, both, off");
+  if (v.mode === "comment" || v.mode === "both") out.push(`config wake.mode: ${q(v.mode)} is not supported: the comment wake was removed. Set wake.mode to "poll" or "off"`);
+  else if (v.mode !== undefined && !S.wakeModes.includes(v.mode)) out.push("config wake.mode: not one of poll, off");
   if (v.poll_seconds !== undefined && P.intIn(v.poll_seconds, 60, 86400, null) === null) out.push("config wake.poll_seconds: a whole number from 60 to 86400");
   if (v.poll_limit !== undefined && P.intIn(v.poll_limit, 1, 1000, null) === null) out.push("config wake.poll_limit: a whole number from 1 to 1000");
   // A poll has no default interval and no default run time: both are given, so nothing polls by accident.
-  if (v.mode === "poll" || v.mode === "both") for (const k of ["poll_seconds", "poll_limit"]) if (v[k] === undefined) out.push(`config wake.${k}: required when wake.mode is ${v.mode}; there is no default (the interval and the maximum number of polls are always given)`);
+  if (v.mode === "poll") for (const k of ["poll_seconds", "poll_limit"]) if (v[k] === undefined) out.push(`config wake.${k}: required when wake.mode is ${v.mode}; there is no default (the interval and the maximum number of polls are always given)`);
   return out;
 }
 // The line of check about the dump hook (hooks/save-dump.mjs): whether it is on, which artifact it follows, where the files land.
@@ -2589,7 +2591,6 @@ function keepWatch(file, w, notWatch, tail) {
 // A watcher that polled within two poll intervals is alive even after the end time of its window, which does not
 // count the time a poll itself takes: a plain watch leaves it be. Only --restart replaces it then.
 const polledLately = (w) => typeof w.polled === "string" && Number.isFinite(P.stampMs(w.polled)) && nowMs() - P.stampMs(w.polled) < 2 * w.seconds * 1000;
-const COMMENTS_LINE = "comments: if this session has not run P5 for this board yet, run it now.";
 // The watcher's prompt: the text block of references/watch.md with every value filled in.
 function briefText(url, dump, wf, id) {
   const md = fs.readFileSync(path.join(HERE, "..", "references", "watch.md"), "utf8"), m = md.match(/```text\n([\s\S]*?)\n```/);
@@ -2603,7 +2604,6 @@ function cmdWatch(a, log) {
   if (bad.length) fail(bad.concat([`fix the config, then run \`node ${SELF} check${stateArg(a)}\``]).join("\n"));
   const w = P.cfg.wake, wf = watchFile(r), cur = readWatch(wf);
   if (w.mode === "off") log("wake off: start no watcher. Read the board at the start of the session and when the operator asks.");
-  else if (w.mode === "comment") { log("wake comment: start no watcher. A comment on the board starts no turn in a normal local session: read the board at the start of the session and when the operator asks."); log(COMMENTS_LINE); }
   else if (cur && cur.poll >= cur.limit && !has(a, "restart")) {
     // At the poll limit the watcher has stopped and the page shows the window ended; a new window starts only on
     // watch --restart, which the agent runs when the operator asks. --restart always starts a new window and watcher.
@@ -2612,8 +2612,7 @@ function cmdWatch(a, log) {
       if (s.watch) { s.watch = { started: s.watch.started, until: t }; putStatus(r, s); }
       cur.ended = true; writeWatch(wf, cur, "watch");
     }
-    log(`wake ${w.mode}: the watcher window ended at its poll limit; start none. Start a new one only when the operator asks you to watch again: node ${SELF} watch --restart${stateArg(a)}.` + (w.comment ? " A comment on the board still wakes you." : " Read the board when the operator asks."));
-    if (w.comment) log(COMMENTS_LINE);
+    log(`wake ${w.mode}: the watcher window ended at its poll limit; start none. Start a new one only when the operator asks you to watch again: node ${SELF} watch --restart${stateArg(a)}.` + " Read the board when the operator asks.");
   } else if (cur && cur.poll === 0 && cur.watcher && r.st.url && !cur.reported && !cur.stopped && P.stampMs(cur.until) > nowMs() && !has(a, "restart")) {
     // The window is recorded but no watcher has polled yet: the brief may have been lost. It is printed again; nothing is written.
     const pw = r.st.pending["meta/status"], again = isPlain(pw) && r.unc.has("meta/status");
@@ -2621,13 +2620,11 @@ function cmdWatch(a, log) {
     if (again) r.rePut(pw, "meta/status");
     r.finish(log);
     log("--- brief"); log(briefText(r.st.url, cur.dump, wf, cur.watcher)); log("--- end");
-    if (w.comment) log(COMMENTS_LINE);
     return;
   } else if (cur && cur.poll < cur.limit && !cur.reported && !cur.stopped && !has(a, "restart") && (P.stampMs(cur.until) > nowMs() || polledLately(cur))) {
     const over = P.stampMs(cur.until) <= nowMs();
     log(over ? `wake ${w.mode}: the window ended at ${cur.until}, but a watcher polled at ${cur.polled}; leave it, start none. Only when the operator asks to watch again: node ${SELF} watch --restart${stateArg(a)}`
       : `wake ${w.mode}: a watcher runs until ${cur.until}; start none. Only when the operator asks to watch again: node ${SELF} watch --restart${stateArg(a)}`);
-    if (w.comment) log(COMMENTS_LINE);
   } else {
     if (!r.st.url) fail(`watch: no board URL in ${r.file}. Run node ${SELF} check --url <the artifact link>${stateArg(a)} once, then watch again`);
     r.needConfirmed();
@@ -2651,7 +2648,6 @@ function cmdWatch(a, log) {
     log(`wake ${w.mode}: ${why}start one watcher, every ${w.poll_seconds} s, at most ${w.poll_limit} polls, until ${until}. Pass the array to P3 first, then start P6 with the lines between "--- brief" and "--- end" below it as its prompt.`);
     r.finish(log);
     log("--- brief"); log(briefText(r.st.url, dump, wf, id)); log("--- end");
-    if (w.comment) log(COMMENTS_LINE);
     return;
   }
   r.finish(log);
@@ -2672,6 +2668,7 @@ export function run(argv, log = console.log) {
   // waiting works on the paths it is given and never reads a state file.
   const dotBoard = a._[0] !== "waiting" && !a.state && fs.statSync(BOARD_DIR, { throwIfNoEntry: false });
   if (dotBoard && !dotBoard.isDirectory()) { log(`${a._[0]}: ${shq(BOARD_DIR)} is not a folder; move it away`); return 1; }
+  replyMiss = false;
   try { cmd(a, log); return 0; } catch (e) { if (e instanceof Stop) { log(e.message); return 1; } throw e; }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = run(process.argv.slice(2));

@@ -13,9 +13,9 @@ Not started.
 ## Problem
 
 On a phone the page header takes about a quarter of the screen, and it stays there while the content
-scrolls. `header.bar` is `position: sticky` at the top and holds, in order: the wake bar, the title row
+scrolls. `header.bar` is `position: sticky` at the top and holds, in order: the title row
 (title, sync state, Refresh), and a row with the counters (Needs you, Info, Unsent), the Last sent and
-Refreshed texts, Send and Wake the agent, then a wake state line. Under the app bar it measures about
+Refreshed texts and Send, then the line under Send. Under the app bar it measures about
 28 % of the page area on a 1080 by 2340 screen. At the top of the page the status strips (Due today,
 Blocked on you) and the rows of filter chips and tabs come next, so the first card starts at about 70 %
 of the screen height. A long card or a guide is hard to read in the strip that is left.
@@ -39,7 +39,7 @@ Options, which can be combined:
 
 - On narrow screens the header is not sticky, except one thin row with Needs you, Unsent and Send.
 - The header collapses on scroll down and comes back on scroll up.
-- Last sent, Refreshed, the sync state and the wake state move into a details row that opens on a tap.
+- Last sent, Refreshed, the sync state and the line under Send move into a details row that opens on a tap.
 - Send stays reachable at all times, because it is the main action.
 - Fewer rows of chips: one row that scrolls sideways, or a fold.
 - The scroll targets (the Needs you button, a jump to a card) keep using the measured header height, so

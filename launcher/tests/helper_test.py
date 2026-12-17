@@ -3192,7 +3192,12 @@ class ApprovalTest(Case):
 
 
 class HelperVersionTest(unittest.TestCase):
-    """HELPER_VERSION names the helper files that the plugin ships. A change to one of them needs a new version."""
+    """HELPER_VERSION names the helper files that the plugin ships. A change to one of them needs a new version.
+
+    The pin compares the files with the last line of helper-version.txt only. A person who edits a helper file and
+    then replaces the digest of that last line, with no new version, makes the test pass. A review of the diff of
+    helper-version.txt catches it: a line is added for a new version and an old line never changes.
+    """
 
     folder = Path(HELPER).parent
     pins = folder.parent / "helper-version.txt"
@@ -3205,6 +3210,12 @@ class HelperVersionTest(unittest.TestCase):
 
     def lines(self):
         return [line.split() for line in self.pins.read_text().splitlines() if line.strip()]
+
+    def test_the_helper_files_keep_unix_line_ends_in_every_clone(self):
+        rules = (self.folder.parent.parent / ".gitattributes").read_text().splitlines()
+        self.assertIn("launcher/helper/** text eol=lf", rules)
+        for path in sorted(p for p in self.folder.iterdir() if p.is_file()):
+            self.assertNotIn(b"\r", path.read_bytes(), path.name)
 
     def test_a_changed_helper_file_needs_a_new_version(self):
         pins = self.lines()
