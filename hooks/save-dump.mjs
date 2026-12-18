@@ -2,6 +2,11 @@
 // agent never retypes a tool result. Opt-in: it writes nothing unless .board/config.json (or config.local.json) under the
 // working directory sets "dump_hook": true, and only for the artifact whose slug .board/state.json records (check --slug).
 // It writes only under .board/dump/, prints nothing, exits 0 whatever happens, and has no network access.
+// .board may be a link to a folder (a project that keeps its board elsewhere), on POSIX only and only when the target, resolved
+// once with realpath, is a real folder that the current user owns and that group and others cannot write to, and the folders above it
+// belong to root or the current user and are not writable by others without the sticky bit. Every read and write
+// then goes through the resolved path, with the rules below: dump and its collection folders stay real folders (a link is refused),
+// and a file is never opened through a link. A link that fails the rule, or a link on Windows, is refused and nothing is written.
 //   db_get  <collection>/<id>          -> dump/<collection>/<file name of the id>.txt   (board.mjs: ":" is written %3A, "%" %25)
 //   db_list / db_query, no cursor      -> dump/<collection>/page1.txt, and the older pageN.txt of that collection go
 //   db_list / db_query, with a cursor  -> the next free dump/<collection>/pageN.txt
@@ -70,6 +75,32 @@ function wholeResult(text) {
   if (!(String(sum.notice).match(/untrusted-document-[A-Za-z0-9_-]+/g) || []).includes(name)) return false;
   return lines.indexOf("</" + name + ">", at + 1) > at;
 }
+// The board folder of a session: <cwd>/.board as it is when it is a real folder, else the resolved target of a link that passes
+// the rule above. null: nothing is read or written. The caller uses the returned path alone, so a link swapped in after this
+// check is not followed. Windows has no process.getuid and no owner or mode bits to check, so a link there is always refused.
+// The same rule, as text, is boardLinkProblem in skills/decision-board/scripts/board.mjs (check reports it); tests/hook-test.mjs feeds both.
+function boardDir(cwd) {
+  const p = path.join(cwd, ".board"), l = lst(p);
+  if (!l) return null;
+  if (!l.isSymbolicLink()) return p;
+  if (typeof process.getuid !== "function") return null;
+  try {
+    const real = fs.realpathSync(p), s = fs.lstatSync(real);
+    if (!s.isDirectory() || s.uid !== process.getuid() || (s.mode & 0o022) !== 0 || !parentsSafe(real)) return null;
+    return real;
+  } catch { return null; }
+}
+// The folders above a resolved target: each belongs to root or this user, and none is writable by others unless it has the sticky bit
+// (a folder that only its group can write to is fine). The same walk as parentProblem in skills/decision-board/scripts/board.mjs.
+function parentsSafe(real) {
+  for (let d = path.dirname(real), up; ; d = up) {
+    const s = fs.lstatSync(d);
+    if (s.uid !== 0 && s.uid !== process.getuid()) return false;
+    if ((s.mode & 0o002) !== 0 && (s.mode & 0o1000) === 0) return false;
+    up = path.dirname(d);
+    if (up === d) return true;
+  }
+}
 // A real folder (not a link) at p; made when missing.
 function realDir(p) {
   const s = lst(p);
@@ -111,7 +142,8 @@ function main(input) {
   const ti = ev.tool_input;
   if (!m || ev.hook_event_name !== "PostToolUse" || !ti || typeof ti !== "object" || typeof ti.slug !== "string") return;
   const cwd = typeof ev.cwd === "string" && path.isAbsolute(ev.cwd) ? ev.cwd : process.cwd();
-  const state = path.join(cwd, ".board");
+  const state = boardDir(cwd);
+  if (state === null) return;
   // dump_hook is read as an own key of each layer; the later layer wins; the value must be exactly true.
   let on;
   for (const f of ["config.json", "config.local.json"]) { const v = own(readObj(path.join(state, f), MAX_CFG), "dump_hook"); if (v !== undefined) on = v; }

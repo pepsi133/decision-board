@@ -225,7 +225,7 @@ ok("a huge response (over the size cap) writes only the marker; one under it is 
   hook(b, "db_get", { path: "cards/main" }, getBlocks(1, { big: "x".repeat(1024 * 1024) }));
   assert.deepEqual(files(b), ["cards", "cards/main.txt", "hook-skipped.txt"]);
 });
-ok("a symlinked dump folder, collection folder or .board is refused; nothing is written through the link", () => {
+ok("a symlinked dump folder or collection folder is refused, and so is a .board link to a folder that group or others can write to; nothing is written through the link", () => {
   const out = path.join(tmp, "elsewhere-" + n);
   fs.mkdirSync(out);
   const a = board();
@@ -236,7 +236,7 @@ ok("a symlinked dump folder, collection folder or .board is refused; nothing is 
   fs.symlinkSync(out, path.join(c.dump, "cards"));
   hook(c, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
   const d = board(), real = d.dir + "-real";
-  fs.renameSync(d.dir, real); fs.symlinkSync(real, d.dir);
+  fs.renameSync(d.dir, real); fs.chmodSync(real, 0o770); fs.symlinkSync(real, d.dir);
   hook(d, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
   assert.deepEqual(fs.readdirSync(out), []);
   assert.deepEqual(fs.existsSync(path.join(real, "dump")), false);
@@ -757,6 +757,164 @@ ok("the empty plain batches list and an empty db_query result are saved, and rea
   assert.deepEqual(files(b), ["batches", "batches/page1.txt", "notes", "notes/page1.txt"]);
   assert.deepEqual(sh("waiting", "--dump", b.dump).lines, ["none"]);
   assert.equal(readDump(b.dump).col("notes").size, 0);
+});
+// A board whose .board is a link to a folder elsewhere. o.mode is the mode of the target, o.relative makes a relative link,
+// o.parentMode puts the target in a folder of that mode (made inside the board's own folder).
+function linked(o = {}) {
+  const b = board(o), par = o.parentMode === undefined ? b.d : path.join(b.d, "par"), real = path.join(par, ".board-real");
+  if (par !== b.d) fs.mkdirSync(par);
+  fs.renameSync(b.dir, real);
+  fs.chmodSync(real, o.mode === undefined ? 0o700 : o.mode);
+  if (par !== b.d) fs.chmodSync(par, o.parentMode);
+  fs.symlinkSync(o.relative ? ".board-real" : real, b.dir);
+  return Object.assign(b, { real, dump: path.join(real, "dump") });
+}
+// The hook with a preload that changes process.getuid: a number is another user, undefined is a platform without it (Windows).
+function hookAs(b, uid, tool, input, response) {
+  const pre = "data:text/javascript," + encodeURIComponent("process.getuid = " + (uid === undefined ? "undefined" : "() => " + uid));
+  const r = spawnSync("node", ["--import", pre, HOOK], { input: evOf(b, tool, input, response), encoding: "utf8" });
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, "", ""]);
+}
+const checkLine = (b) => { const was = process.cwd(); process.chdir(b.d); try { return String(sh("check", "--confirmed", "--state", path.join(b.dir, "state.json")).lines.find((l) => l.startsWith("dump hook:"))); } finally { process.chdir(was); } };
+ok(".board as a link to an owned folder without group or other write is followed: the hook saves through the resolved path, and the script reads the same dump", () => {
+  for (const o of [{}, { relative: true }, { mode: 0o755 }, { mode: 0o750 }]) {
+    const b = linked(o);
+    hook(b, "db_get", { path: "cards/main" }, getBlocks(cardsDump.version, cardsDump.data));
+    hook(b, "db_list", { collection: "batches", limit: 1000 }, listBlocks(batchDocs));
+    assert.deepEqual(files(b), ["batches", "batches/page1.txt", "cards", "cards/main.txt"], JSON.stringify(o));
+    assert.ok(fs.lstatSync(b.dir).isSymbolicLink(), "the link stays a link");
+    assert.equal(fs.statSync(path.join(b.dump, "cards", "main.txt")).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(b.dump).mode & 0o777, 0o700);
+    assert.equal(readDump(path.join(b.dir, "dump")).col("cards").get("main").version, cardsDump.version, "the script reads the dump through the link");
+    hook(b, "db_get", { path: "cards/main" }, [{ type: "image", data: "x" }]);
+    assert.deepEqual(marks(b), ["cards document main: the result is not text"], "a marker goes into the target");
+  }
+  // A chain of links ends at the real folder, which is the one that is checked.
+  const c = linked(), mid = path.join(c.d, "mid");
+  fs.rmSync(c.dir); fs.symlinkSync(c.real, mid); fs.symlinkSync(mid, c.dir);
+  hook(c, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
+  assert.deepEqual(files(c), ["cards", "cards/main.txt"], "a chain of links");
+  // A real .board is still used as it is, whoever the user is.
+  const r = board();
+  hookAs(r, 4242, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
+  assert.deepEqual(files(r), ["cards", "cards/main.txt"], "a real folder needs no owner check");
+});
+ok(".board as a link to a folder that group or others can write to is refused: nothing is written, nothing is printed", () => {
+  // The modes are in the table of the rule, below. A refused read leaves no marker either.
+  const m = linked({ mode: 0o777 });
+  hook(m, "db_get", { path: "cards/main" }, [{ type: "image", data: "x" }]);
+  assert.deepEqual(files(m), [], "no marker in a refused target");
+  assert.match(checkLine(m), /^dump hook: off, and it writes nothing\. \.board is a link, .*: group or others can write to the target folder\. Save each read by hand/, "check says why");
+  // The same link passes once the write bits are gone.
+  const g = linked({ mode: 0o770 });
+  hook(g, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
+  assert.deepEqual(files(g), []);
+  fs.chmodSync(g.real, 0o700);
+  hook(g, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
+  assert.deepEqual(files(g), ["cards", "cards/main.txt"]);
+  assert.match(checkLine(g), /^dump hook: on for artifact /);
+});
+ok(".board as a link to a file, to nothing or to a folder of another user is refused; so is every link where the platform has no getuid", () => {
+  const out = path.join(tmp, "lnk-" + n); fs.mkdirSync(out);
+  const f = board(), file = path.join(out, "afile");
+  fs.writeFileSync(file, "x"); fs.rmSync(f.dir, { recursive: true }); fs.symlinkSync(file, f.dir);
+  hook(f, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
+  const d = board(); fs.rmSync(d.dir, { recursive: true }); fs.symlinkSync(path.join(out, "nowhere"), d.dir);
+  hook(d, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
+  assert.deepEqual(fs.readdirSync(out), ["afile"]);
+  assert.equal(fs.readFileSync(file, "utf8"), "x");
+  // another user, and no getuid, are cases of the table of the rule, below
+});
+// The rule that decides whether the hook follows a linked .board, as a table. Each case runs the hook and the check of the script
+// on the same board and asserts that the hook saves exactly when check reports the hook on, so the two copies of the rule cannot drift.
+// uid: the user id that the hook and check see (absent: the real one; null: no getuid, as on Windows). why: the reason that check names.
+const RULE = [
+  { label: "owned, 0700", saves: true },
+  { label: "owned, 0700, relative link", o: { relative: true }, saves: true },
+  { label: "target 0755", o: { mode: 0o755 }, saves: true },
+  { label: "target 0750", o: { mode: 0o750 }, saves: true },
+  ...[0o770, 0o720, 0o707, 0o702, 0o777, 0o772].map((mode) => ({ label: "target " + mode.toString(8), o: { mode }, saves: false, why: /group or others can write to the target folder/ })),
+  { label: "target of another user", uid: 4242, saves: false, why: /the target folder belongs to another user/ },
+  { label: "no getuid (Windows)", uid: null, saves: false, why: /the hook refuses a linked \.board on Windows/ },
+  { label: "parent 0777, no sticky bit", o: { parentMode: 0o777 }, saves: false, why: /others can write to a parent folder of the target and it has no sticky bit \(/ },
+  { label: "parent 0707, no sticky bit", o: { parentMode: 0o707 }, saves: false, why: /others can write to a parent folder/ },
+  { label: "parent 1777, sticky", o: { parentMode: 0o1777 }, saves: true },
+  { label: "parent 0775, group write only", o: { parentMode: 0o775 }, saves: true },
+  { label: "parent 0770", o: { parentMode: 0o770 }, saves: true },
+  { label: "parent 0755", o: { parentMode: 0o755 }, saves: true },
+];
+ok("the rule for a linked .board: the hook saves exactly when check reports the hook on, in every case of the table", () => {
+  for (const c of RULE) {
+    const b = linked(c.o), uid = "uid" in c ? c.uid : process.getuid();
+    hookAs(b, uid === null ? undefined : uid, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
+    const saved = files(b).length > 0, was = process.getuid;
+    let line;
+    try { if ("uid" in c) process.getuid = uid === null ? undefined : () => uid; line = checkLine(b); } finally { process.getuid = was; }
+    assert.equal(saved, c.saves, c.label + ": the hook " + (saved ? "saved" : "saved nothing"));
+    assert.equal(/^dump hook: on for artifact /.test(line), saved, c.label + ": check and the hook disagree: " + line);
+    if (!c.saves) {
+      assert.deepEqual(files(b), [], c.label + ": nothing, not even a marker");
+      assert.match(line, /^dump hook: off, and it writes nothing\. \.board is a link, /, c.label);
+      assert.match(line, c.why, c.label + ": check names the reason");
+      assert.match(line, /Save each read by hand/, c.label);
+    }
+  }
+});
+ok("a state folder that the script makes is mode 0700 whatever the umask, so a link to it is followed", () => {
+  const d = fs.mkdtempSync(path.join(tmp, "mk-")), was = process.cwd(), um = process.umask(0o002), uc = process.env.BOARD_USER_CONFIG;
+  // Its own user file, so the test does not depend on one in the home folder of the host.
+  const user = path.join(fs.mkdtempSync(path.join(tmp, "mku-")), "config.json");
+  fs.writeFileSync(user, JSON.stringify({ tz: "UTC", week_start: "monday 00:00" }));
+  try {
+    process.env.BOARD_USER_CONFIG = user;
+    process.chdir(d);
+    const r = sh("check", "--confirmed", "--slug", SLUG);
+    assert.equal(r.code, 0, r.lines.join("\n"));
+    assert.equal(fs.statSync(".board").mode & 0o777, 0o700, "the state folder");
+    fs.mkdirSync(path.join(".board", "x"), { mode: 0o777 });
+    assert.equal(fs.statSync(path.join(".board", "x")).mode & 0o777, 0o775, "control: the umask is in effect");
+    // The link to this folder is followed as it is, with no chmod.
+    fs.writeFileSync(path.join(".board", "config.json"), JSON.stringify({ dump_hook: true }));
+    fs.renameSync(".board", ".board-real"); fs.symlinkSync(path.join(d, ".board-real"), ".board");
+    hook({ d, dump: path.join(d, ".board-real", "dump") }, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
+    assert.deepEqual(fs.existsSync(path.join(d, ".board-real", "dump", "cards", "main.txt")), true, "the hook saved through the link");
+  } finally { process.chdir(was); process.umask(um); if (uc === undefined) delete process.env.BOARD_USER_CONFIG; else process.env.BOARD_USER_CONFIG = uc; }
+});
+ok("inside a linked .board the dump folder, a collection folder and a file stay no-follow", () => {
+  const out = path.join(tmp, "inlink-" + n); fs.mkdirSync(out);
+  const a = linked();
+  fs.symlinkSync(out, a.dump);
+  hook(a, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
+  hook(a, "db_get", { path: "cards/main" }, [{ type: "image", data: "x" }]);
+  assert.deepEqual(fs.readdirSync(out), [], "dump as a link");
+  assert.equal(fs.existsSync(path.join(a.real, "hook-skipped.txt")), false);
+  const c = linked();
+  fs.mkdirSync(c.dump); fs.symlinkSync(out, path.join(c.dump, "cards"));
+  hook(c, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
+  assert.deepEqual(fs.readdirSync(out), [], "a collection folder as a link");
+  const e = linked(), victim = path.join(out, "victim.txt");
+  fs.writeFileSync(victim, "keep");
+  fs.mkdirSync(path.join(e.dump, "cards"), { recursive: true });
+  fs.symlinkSync(victim, path.join(e.dump, "cards", "main.txt"));
+  hook(e, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
+  assert.equal(fs.readFileSync(victim, "utf8"), "keep");
+  assert.equal(fs.lstatSync(path.join(e.dump, "cards", "main.txt")).isSymbolicLink(), false);
+  // a config or state file that is a link inside the target is ignored as before
+  const g = linked({ hook: false });
+  fs.writeFileSync(path.join(out, "on.json"), JSON.stringify({ dump_hook: true }));
+  fs.symlinkSync(path.join(out, "on.json"), path.join(g.real, "config.local.json"));
+  hook(g, "db_get", { path: "cards/main" }, getBlocks(1, { a: 1 }));
+  assert.deepEqual(files(g), []);
+});
+ok("the script follows a linked .board in check and in the read of the dump, as the hook does for an owned folder", () => {
+  const b = linked(), was = process.cwd();
+  process.chdir(b.d);
+  try {
+    const r = sh("check", "--confirmed");
+    assert.equal(r.code, 0, r.lines.join("\n"));
+    assert.ok(fs.existsSync(path.join(b.real, "state.json")), "the state is written into the target");
+    assert.ok(fs.lstatSync(".board").isSymbolicLink(), "the link stays a link");
+  } finally { process.chdir(was); }
 });
 removeTmp(tmp);
 console.log(n + " tests passed");

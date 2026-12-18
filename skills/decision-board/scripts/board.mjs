@@ -170,12 +170,36 @@ function isWrapped(raw, file) {
   if (Object.keys(raw).every((k) => k === "version" || k === "data" || k === "id")) return true;
   fail("unknown dump shape: " + shownPath(file) + " holds version and data beside other keys. Dump the board again");
 }
-// The version of a dumped document that a write pins. A missing or broken version stops the command.
 let replyMiss = false; // set by readDump: a --reply was given and it names no file of the dump. run() resets it for each command.
+// The version of a dumped document that a write pins. A missing or broken version stops the command.
 function pin(collection, id, ex) {
   if (!ex) return undefined;
   if (!Number.isInteger(ex.version) || ex.version < 1) fail(`${collection}/${qid(id)}: the dump has no whole-number version. Pass the reply of the dump call with --reply (a file: its document lines, or the JSON object that the tool returned, saved unchanged), save the whole database tool result as a .txt file in the dump (references/db-tools.md), or dump again; write nothing until then${replyMiss ? ". The paths in the reply you gave match no file of this dump folder: pass the reply of the read that saved these files, and the same folder path" : ""}`);
   return ex.version;
+}
+// The state folder of a board, made when missing, for its owner alone (mode 0700, whatever the umask allows): a linked .board is followed
+// by the hook only when group and others cannot write to the target. A folder above it that is missing is made with the default mode.
+function mkState(dir) {
+  if (fs.existsSync(dir)) return;
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (e) { if (e.code !== "EEXIST") throw e; }
+}
+// The path with the links of its existing part resolved: the real path of the deepest folder or file that exists, then the rest as
+// written. A dump folder reached through a link and the real path that the data tool saved under compare equal.
+function realPath(p) {
+  if (p.length > 4096) return path.resolve(p);
+  const rest = [];
+  for (let cur = path.resolve(p); ; ) {
+    try { return path.join(fs.realpathSync(cur), ...rest.reverse()); } catch (e) { /* not there: try the folder above */ }
+    const up = path.dirname(cur);
+    if (up === cur) return path.resolve(p);
+    rest.push(path.basename(cur)); cur = up;
+  }
+}
+// Whether a path is of the dump folder: either form of the path (as given, or with its links resolved) lies under either form of the folder.
+function dumpTest(dir) {
+  const roots = [path.resolve(dir), realPath(dir)].map((r) => r + path.sep);
+  return (p) => [path.resolve(p), realPath(p)].some((q) => roots.some((r) => (q + path.sep).startsWith(r)));
 }
 // The text of --reply: a file. It is the reply of a dump call as it came back; only its
 // document lines count (readDump).
@@ -283,7 +307,8 @@ function jsonSpans(text) {
 }
 export function replyVersions(reply) {
   const got = new Map(), clash = new Set();
-  const put = (p, v) => { const k = path.resolve(p); if (got.has(k) && got.get(k) !== v) clash.add(k); got.set(k, v); };
+  got.given = [];
+  const put = (p, v) => { got.given.push(path.resolve(p)); const k = realPath(p); if (got.has(k) && got.get(k) !== v) clash.add(k); got.set(k, v); };
   for (const ln of reply.split(/\r?\n/)) {
     const m = /\sversion (\d+)\s+("(?:[^"\\]|\\.)*")\s*$/.exec(ln);
     if (m) try { put(JSON.parse(m[2]), Number(m[1])); } catch (e) { /* not a reply line */ }
@@ -294,6 +319,23 @@ export function replyVersions(reply) {
   }
   for (const k of clash) got.delete(k);
   return got;
+}
+// The collections whose list the object form of a reply shows as cut: the last list object of the collection carries a
+// non-empty next_cursor, so a later page exists. The later page's own object, after it, ends the cut. Only an object of this dump
+// counts: its saved folder or files lie in the dump folder, or it has no saved part. A get has no next_cursor and is skipped.
+// Files of the data tool, one per document, carry no cursor: a cut list is not detectable there, whatever the reply says.
+export function replyCuts(reply, dir) {
+  const inDump = dumpTest(dir), last = new Map();
+  for (const o of jsonSpans(reply) || []) {
+    const x = isPlain(o) ? o.db_read : null;
+    if (!isPlain(x) || x.op === "get" || typeof x.collection !== "string") continue;
+    if (isPlain(x.saved)) {
+      const at = [x.saved.dir].concat(Array.isArray(x.saved.files) ? x.saved.files.map((e) => (isPlain(e) ? e.path : null)) : []);
+      if (!at.some((p) => typeof p === "string" && p && inDump(p))) continue;
+    }
+    last.set(x.collection, typeof x.next_cursor === "string" && x.next_cursor !== "");
+  }
+  return [...last].filter(([, cut]) => cut).map(([c]) => c);
 }
 export function readDump(dir, only, reply = "") {
   if (!dir) fail("--dump <dir> is required");
@@ -311,8 +353,9 @@ export function readDump(dir, only, reply = "") {
   const cols = new Map(), have = new Set();
   let skipped = 0;
   const listed = replyVersions(reply);
-  const root = path.resolve(dir) + path.sep;
-  if (reply.trim() !== "") replyMiss = ![...listed.keys()].some((k) => k.startsWith(root));
+  if (reply.trim() !== "") replyMiss = ![...listed.keys(), ...listed.given].some(dumpTest(dir));
+  // The object form of a list reply that ends with a next_cursor: the list was cut, as a last saved page with a nextCursor shows it.
+  for (const c of replyCuts(reply, dir)) if (!only || only === c) fail(`--reply: the reply of the list of ${shownPath(c.slice(0, 60))} ends with a next_cursor, so the list was cut and a later page exists. Call the data tool again with that cursor, save that page in the same dump folder, and add its reply to the --reply file after this one, or read the list again with a larger limit`);
   for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
     const sub = path.join(dir, name);
     if (name === "out" || (only && name !== only) || !fs.statSync(sub).isDirectory()) continue;
@@ -362,7 +405,7 @@ export function readDump(dir, only, reply = "") {
       try { raw = JSON.parse(fs.readFileSync(path.join(sub, f), "utf8")); } catch (e) { fail("cannot read " + shownPath(path.join(sub, f)) + ": " + e.message); }
       tooDeepCheck(raw, shownPath(path.join(sub, f)));
       const wrapped = isWrapped(raw, path.join(sub, f)), data = wrapped ? ownCopy(raw.data) : isPlain(raw) ? ownCopy(raw) : {};
-      const version = isPlain(raw) && raw.version !== undefined ? raw.version : listed.get(path.resolve(sub, f));
+      const version = isPlain(raw) && raw.version !== undefined ? raw.version : listed.get(realPath(path.join(sub, f)));
       if (!wrapped) delete data.version;
       const id = unname(f.slice(0, -5));
       const wrong = isPlain(raw) ? nameCheck(name, id, wrapped ? raw.data : raw, wrapped ? raw.id : undefined, shownPath(path.join(sub, f))) : "";
@@ -377,7 +420,8 @@ export function readDump(dir, only, reply = "") {
     // What the script can tell about a list that was cut. Saved pages (db tools, hook): the page with the highest number
     // must not carry a nextCursor, and the numbers run 1, 2, 3 with no gap. It cannot tell that a page was never fetched
     // when the last saved page looks last, nor read cursors of a file that is not named pageN.txt. Files saved by the data tool
-    // (out_dir, one file per document) carry no cursor: the script cannot tell a cut list there.
+    // (out_dir, one file per document) carry no cursor: the script cannot tell a cut list there. The object form of a reply does:
+    // replyCuts, above, reads its next_cursor.
     if (pageNo.length) {
       pageNo.sort((x, y) => x.n - y.n);
       if (pageNo.some((x, i) => x.n !== i + 1)) fail(`${shownPath(sub)}: the saved pages are not page1.txt, page2.txt, ... with no gap, so a page is missing. Read the collection again from the first page`);
@@ -822,7 +866,7 @@ class Run {
       if (data) {
         const body = JSON.stringify(data, null, 1) + "\n", sub = path.join(this.dir, "out", w.collection), base = fname(w.doc_id) + ".";
         const f = path.join(sub, base + createHash("sha256").update(body).digest("hex").slice(0, 8) + ".json");
-        fs.mkdirSync(sub, { recursive: true });
+        fs.mkdirSync(sub, { recursive: true, mode: 0o700 });
         for (const x of fs.readdirSync(sub)) if (x.startsWith(base) && /^[0-9a-f]{8}\.json$/.test(x.slice(base.length)) && path.join(sub, x) !== f) fs.rmSync(path.join(sub, x));
         writeNoFollow(f, body);
         out.file_path = f;
@@ -854,7 +898,7 @@ class Run {
     if (this.st.src_closed) this.st.src_closed = this.st.src_closed.filter((id) => this.st.ctl_closed && ownVal(this.st.ctl_closed, id));
     if (this.st.src_closed && !this.st.src_closed.length) delete this.st.src_closed;
     if (JSON.stringify(this.st) !== JSON.stringify(this.saved)) {
-      fs.mkdirSync(this.dir, { recursive: true });
+      mkState(this.dir);
       writeNoFollow(this.file + ".tmp", JSON.stringify(this.st, null, 1) + "\n");
       fs.renameSync(this.file + ".tmp", this.file);
     }
@@ -2057,7 +2101,7 @@ function cmdPurge(a, log) {
     .forEach((b) => rows.push(["batches", b.id, batches.get(b.id)]));
   rows.forEach(([c, id, d]) => pin(c, id, d));
   const stamp = P.compactStamp(now()), keep = path.join(r.dir, "purged", stamp);
-  const copy = (c, id, raw) => { fs.mkdirSync(path.join(keep, c), { recursive: true }); writeNoFollow(path.join(keep, c, fname(id) + ".json"), JSON.stringify(raw, null, 1) + "\n"); };
+  const copy = (c, id, raw) => { fs.mkdirSync(path.join(keep, c), { recursive: true, mode: 0o700 }); writeNoFollow(path.join(keep, c, fname(id) + ".json"), JSON.stringify(raw, null, 1) + "\n"); };
   ids.forEach((id) => copy("cards", id, r.card(id)));
   rows.forEach(([c, id, d]) => copy(c, id, { version: d.version, data: d.data }));
   rows.forEach(([c, id, d]) => r.put("delete", c, id, null, d.version, undefined, "purge/" + stamp));
@@ -2266,7 +2310,7 @@ function cmdPage(a, log) {
   const src = fs.readFileSync(path.join(HERE, "..", "assets", "board.html"), "utf8");
   if (!/^<title>[^<]*<\/title>/.test(src)) fail("page: assets/board.html has no title on its first line");
   const out = path.join(r.dir, "board.html");
-  fs.mkdirSync(r.dir, { recursive: true });
+  mkState(r.dir);
   writeNoFollow(out, src.replace(/^<title>[^<]*<\/title>/, () => "<title>" + esc + "</title>"));
   log(`page: ${shownPath(rel(out))} titled ${q(full)}. Publish it with P1 and title ${q(full)}`);
 }
@@ -2304,7 +2348,7 @@ function ignoreBoard(dir, log, errs) {
     const ours = (name) => { const x = lst(path.join(dir, name)); return x && (x.isFile() ? /\.(json|md|html)$|\.json\.tmp$/.test(name) : x.isDirectory() && BOARD_DIRS.includes(name)); };
     const other = fs.existsSync(dir) ? fs.readdirSync(dir).find((x) => !ours(x)) : undefined;
     if (other !== undefined) { log(`note: ${shown} holds ${plainId(other) ? other : q(other)}, which is not a board file: no .gitignore written; move it out or keep the board in its own folder`); return; }
-    fs.mkdirSync(dir, { recursive: true });
+    mkState(dir);
     fs.writeFileSync(gi, "*\n", { flag: "wx" });
   } catch (e) { errs.push(`${giShown}: ${e.code || e.message}: the board folder is not ignored. Fix the folder, then run check`); }
 }
@@ -2360,12 +2404,42 @@ function wakeProblems(raw) {
 // The hook reads .board/config.json and config.local.json (not the user file), so it is on only when one of them sets dump_hook.
 const HOOK_STATE_MAX = 32 * 1024 * 1024;   // MAX_STATE of hooks/save-dump.mjs
 const UUID_IN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Why the hook refuses a .board that is a link, or "" when p is not a link or the hook follows it. The rule of boardDir in
+// hooks/save-dump.mjs: POSIX only, the resolved target is a real folder that this user owns and that group and others cannot write to,
+// and the folders above it are owned by root or this user and not writable by others without the sticky bit.
+function boardLinkProblem(p) {
+  let l;
+  try { l = fs.lstatSync(p); } catch (e) { return ""; }
+  if (!l.isSymbolicLink()) return "";
+  if (typeof process.getuid !== "function") return "the hook refuses a linked .board on Windows";
+  let s;
+  let real;
+  try { real = fs.realpathSync(p); s = fs.lstatSync(real); } catch (e) { return "the link leads nowhere"; }
+  if (!s.isDirectory()) return "the link leads to something that is not a folder";
+  if (s.uid !== process.getuid()) return "the target folder belongs to another user";
+  if ((s.mode & 0o022) !== 0) return "group or others can write to the target folder";
+  return parentProblem(real);
+}
+// The folders above the target: each belongs to root or this user, and none is writable by others unless it has the sticky bit
+// (a folder that only its group can write to is fine). The same walk as in hooks/save-dump.mjs. real is a resolved path.
+function parentProblem(real) {
+  for (let d = path.dirname(real), up; ; d = up) {
+    let s;
+    try { s = fs.lstatSync(d); } catch (e) { return `a parent folder of the target cannot be read (${shownPath(d)})`; }
+    if (s.uid !== 0 && s.uid !== process.getuid()) return `a parent folder of the target belongs to another user (${shownPath(d)})`;
+    if ((s.mode & 0o002) !== 0 && (s.mode & 0o1000) === 0) return `others can write to a parent folder of the target and it has no sticky bit (${shownPath(d)})`;
+    up = path.dirname(d);
+    if (up === d) return "";
+  }
+}
 function dumpHookLine(r, raw, a) {
   if (raw.dump_hook !== true) return "dump hook: off (config dump_hook is not true). Reads are saved as dump files by hand, references/db-tools.md";
   const [, b, l] = r.load.files;
   if (![b, l].some((f) => f.exists && isPlain(readJson(f.file)) && readJson(f.file).dump_hook === true))
     return "dump hook: off. dump_hook is set in the user file only, and the hook reads .board/config.json and .board/config.local.json";
   if (r.dir !== path.resolve(BOARD_DIR)) return "dump hook: off for this state. The hook follows only .board/ under the session working directory, and this state is in " + shownPath(r.dir);
+  const link = boardLinkProblem(r.dir);
+  if (link) return `dump hook: off, and it writes nothing. .board is a link, and the hook follows a link only when it leads to a folder that you own and that group and others cannot write to, under parent folders that nobody else owns and that others cannot write to without the sticky bit: ${link}. Save each read by hand, as references/db-tools.md says`;
   const slug = typeof r.st.slug === "string" && UUID_IN.test(r.st.slug) ? [r.st.slug] : null;
   if (!slug) return "dump hook: on in the config, but the state records no artifact slug, so the hook cannot act and writes nothing. Run: node " + SELF + " check --slug <the UUID slug from the publish result>" + stateArg(a);
   const d = path.relative(process.cwd(), path.join(r.dir, "dump")) || "dump";
@@ -2482,7 +2556,7 @@ function cmdCheck(a, out) {
   errs.forEach((e) => log("problem: " + e));
   if (errs.length) { flush(); throw new Stop(errs.length + " problems"); }
   const mf = path.join(r.dir, "config.merged.json"), body = JSON.stringify(r.load.merged, null, 1) + "\n";
-  if (!fs.existsSync(mf) || fs.readFileSync(mf, "utf8") !== body) { fs.mkdirSync(r.dir, { recursive: true }); writeNoFollow(mf, body); }
+  if (!fs.existsSync(mf) || fs.readFileSync(mf, "utf8") !== body) { mkState(r.dir); writeNoFollow(mf, body); }
   const w = r.st.pending["meta/config"];
   const last = w && fs.existsSync(w.file_path) ? { data: JSON.parse(fs.readFileSync(w.file_path, "utf8")) } : null;
   if (!(last && stable(last.data) === stable(r.load.page))) r.pinned("set", "meta", "config", r.load.page);

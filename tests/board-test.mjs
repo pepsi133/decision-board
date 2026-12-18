@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { run, readDump, replyVersions, COMMANDS, FLAGS, CONFIG_KEYS, SCRIPT_KEYS, mergeLayers, pageDefaults, compileChecks, checkHits, checkFields } from "../skills/decision-board/scripts/board.mjs";
+import { run, readDump, replyVersions, replyCuts, COMMANDS, FLAGS, CONFIG_KEYS, SCRIPT_KEYS, mergeLayers, pageDefaults, compileChecks, checkHits, checkFields } from "../skills/decision-board/scripts/board.mjs";
 import { applyBatch, dump, dumpObjects, readDb, writeDb, writesOf } from "./fakedb.mjs";
 import { makeTmp, removeTmp } from "./_tmp.mjs";
 import { createRequire } from "node:module";
@@ -4669,6 +4669,116 @@ ok("--reply: the object form is taken only through saved.files paths of files in
   assert.deepEqual(read("\n" + good), [3, 2], "a leading newline");
   assert.deepEqual(read("\uFEFF" + good), [3, 2], "a byte order mark");
   assert.equal(replyVersions(JSON.stringify(list([file("config", 3)]))).size, 1);
+});
+ok("--reply: the object form of a list whose last object carries a next_cursor is a cut list and is refused; a later page ends the cut", () => {
+  const dir = path.join(tmp, "objcut-" + n), abs = (...p) => path.resolve(dir, ...p), at = "2026-01-02T00:00:00.000000Z";
+  saveTo(dir, "meta/config.json", JSON.stringify({ title: "t" }));
+  saveTo(dir, "meta/wake.json", JSON.stringify({ mode: "off" }));
+  // The shape of a list with out_dir that the data tool returned (the shape of a captured one, with made-up values): next_cursor sits in db_read, absent on the last page.
+  const CURSOR = "cursorAA".repeat(20);
+  const page = (id, v, more, o = {}) => {
+    const f = { id, path: abs("meta", id + ".json"), bytes: 9, version: v, updatedAt: at };
+    const x = Object.assign({ op: "list", collection: "meta", docs: [{ id, data: {}, version: v, updatedAt: at }] }, more === undefined ? {} : { next_cursor: more }, { saved: { dir: abs("meta"), files: [f], skipped: [] } }, o);
+    return { db_read: x };
+  };
+  const read = (reply, only) => readDump(dir, only, typeof reply === "string" ? reply : reply.map((o) => JSON.stringify(o)).join("\n"));
+  const cutRe = /^--reply: the reply of the list of meta ends with a next_cursor, so the list was cut and a later page exists\. Call the data tool again with that cursor, save that page in the same dump folder, and add its reply to the --reply file after this one, or read the list again with a larger limit$/, cut = (e) => cutRe.test(e.message);
+  // a first page that carries a cursor: refused, and the cursor itself is not printed
+  assert.throws(() => read([page("config", 3, CURSOR)]), (e) => cut(e) && !e.message.includes(CURSOR));
+  assert.throws(() => read(JSON.stringify(page("config", 3, CURSOR), null, 2)), cut, "indented");
+  // the last page has none, or an empty one, or null: the list is whole, and the versions are read
+  for (const none of [undefined, "", null]) assert.equal(read([page("config", 3, CURSOR), page("wake", 2, none)]).col("meta").get("wake").version, 2, "last page next_cursor " + JSON.stringify(none));
+  assert.equal(read([page("config", 3)]).col("meta").get("config").version, 3, "a single page without the key");
+  assert.equal(read([page("config", 3, "")]).col("meta").get("config").version, 3, "a single page with an empty cursor");
+  // three pages: the cut ends only at the last object, wherever the cursor sits
+  assert.throws(() => read([page("config", 3, CURSOR), page("wake", 2, CURSOR)]), cut, "the last page still has a cursor");
+  assert.throws(() => read([page("config", 3), page("wake", 2, CURSOR)]), cut, "a cursor on the last page only");
+  // the cursor must be a non-empty string
+  for (const bad of [0, 1, true, {}, []]) assert.ok(read([page("config", 3, bad)]), "a next_cursor that is no string is no cursor: " + JSON.stringify(bad));
+  // an object with no saved part counts: the list was cut whatever was saved
+  const bare = page("config", 3, CURSOR); delete bare.db_read.saved;
+  assert.throws(() => read([bare]), cut, "no saved part");
+  // an object whose files lie in another dump does not make this one cut; a get is never a cut
+  const elsewhere = page("config", 3, CURSOR); elsewhere.db_read.saved = { dir: "/elsewhere/meta", files: [{ id: "config", path: "/elsewhere/meta/config.json", bytes: 9, version: 3 }], skipped: [] };
+  assert.ok(read([elsewhere]), "a list of another dump");
+  assert.ok(read([{ db_read: { op: "get", collection: "meta", doc_id: "config", found: true, next_cursor: CURSOR, docs: [], saved: page("config", 3).db_read.saved } }]), "a get");
+  // another collection's cut is not this read's, when the read is of one collection
+  assert.ok(read([page("config", 3, CURSOR)], "guides"), "only a collection that the read does not take");
+  assert.throws(() => read([page("config", 3, CURSOR)], "meta"), cut);
+  // the cut of one collection is not ended by the page of another
+  const cards = page("config", 3); cards.db_read.collection = "cards";
+  assert.throws(() => read([page("config", 3, CURSOR), cards]), cut, "pages of another collection do not end it");
+  // text around the objects: the object form gives nothing, so nothing is refused here (as for the versions)
+  assert.ok(read("Result:\n" + JSON.stringify(page("config", 3, CURSOR))), "not a plain object form");
+  // the exported check
+  assert.deepEqual(replyCuts(JSON.stringify(page("config", 3, CURSOR)), dir), ["meta"]);
+  assert.deepEqual(replyCuts(JSON.stringify(page("config", 3)), dir), []);
+  assert.deepEqual(replyCuts("", dir), []);
+});
+ok("--reply: a dump folder and the paths of the reply may differ by a link, in both directions", () => {
+  const at = "2026-01-02T00:00:00.000000Z", CURSOR = "cursorAA".repeat(20);
+  const pageAt = (d, more) => ({ db_read: Object.assign({ op: "list", collection: "meta", docs: [{ id: "config", data: {}, version: 3, updatedAt: at }] }, more ? { next_cursor: more } : {}, { saved: { dir: path.join(d, "meta"), files: [{ id: "config", path: path.join(d, "meta", "config.json"), bytes: 9, version: 3, updatedAt: at }], skipped: [] } }) });
+  const real = path.join(tmp, "lkreal-" + n), via = path.join(tmp, "lkvia-" + n);
+  saveTo(real, "meta/config.json", JSON.stringify({ title: "t" }));
+  fs.symlinkSync(real, via);
+  // a cut list of this dump is a cut whichever way the folder is named: the dump through the link and the reply with real paths, and the reverse
+  for (const [dir, where] of [[via, real], [real, via]]) {
+    assert.deepEqual(replyCuts(JSON.stringify(pageAt(where, CURSOR)), dir), ["meta"], "a cut list of this dump, seen through a link");
+    assert.deepEqual(replyCuts(JSON.stringify(pageAt(where)), dir), [], "a whole list");
+    assert.throws(() => readDump(dir, undefined, JSON.stringify(pageAt(where, CURSOR))), /--reply: the reply of the list of meta ends with a next_cursor, so the list was cut/);
+    assert.equal(readDump(dir, undefined, JSON.stringify(pageAt(where))).col("meta").get("config").version, 3, "the version of the listed file");
+  }
+  // a collection folder that is a link out of the dump: its objects are still this dump's, so a cut list is refused
+  {
+    const dd = path.join(tmp, "lkcol-" + n), out = path.join(tmp, "lkcolout-" + n);
+    saveTo(out, "config.json", JSON.stringify({ title: "t" }));
+    fs.mkdirSync(dd);
+    fs.symlinkSync(out, path.join(dd, "meta"));
+    const rep = JSON.stringify(pageAt(dd, CURSOR));
+    assert.deepEqual(replyCuts(rep, dd), ["meta"], "a collection linked out of the dump");
+    assert.throws(() => readDump(dd, undefined, rep), /--reply: the reply of the list of meta ends with a next_cursor, so the list was cut/);
+  }
+  // a list of another folder stays another dump's, links or not
+  const other = path.join(tmp, "lkother-" + n);
+  assert.deepEqual(replyCuts(JSON.stringify(pageAt(other, CURSOR)), via), [], "another dump");
+  // a path that does not exist yet below the link resolves through the part that exists
+  assert.deepEqual(replyCuts(JSON.stringify(pageAt(path.join(real, "later"), CURSOR)), path.join(via, "later")), ["meta"], "a folder not made yet");
+  // the hint of a reply that names no file of the dump: shown for another folder, not for a linked one that holds the files
+  for (const [label, linkPath, replyDir] of [["dump through the link", "via", "real"], ["reply through the link", "real", "via"]]) {
+    const b = fresh();
+    setState(b, (st) => { delete st.next.cards; });
+    assert.throws(() => apply(b, cmd(b, "close", "disk-size")), /if_version is required/);
+    const lk = path.join(tmp, "lkdump-" + n + "-" + label.split(" ")[0]);
+    const dirs = { real: b.dump, via: lk }, st0 = fs.readFileSync(b.state, "utf8");
+    const real0 = dumpObjects(b.db, b.dump);
+    fs.symlinkSync(b.dump, lk);
+    const objs = replyDir === "real" ? real0 : JSON.parse(JSON.stringify(real0).split(JSON.stringify(b.dump).slice(1, -1)).join(JSON.stringify(lk).slice(1, -1)));
+    const pinWith = (list) => { fs.writeFileSync(b.state, st0); const rf = path.join(tmp, "lkreply-" + n + ".txt"); fs.writeFileSync(rf, list.map((o) => JSON.stringify(o)).join("\n")); return cmd(b, "adopt", "--dump", dirs[linkPath], "--dumped", "--reply", rf); };
+    const good = pinWith(objs);
+    assert.equal(good.code, 0, label + ": " + good.text);
+    assert.equal(writesOf(good.lines)[0][0].if_version, 3, label);
+    // a reply without the cards: the version is missing, and the hint about the paths does not appear, because the paths are this dump's
+    const metaOnly = pinWith(objs.filter((o) => o.db_read.collection !== "cards"));
+    assert.deepEqual([metaOnly.code, /^cards\/main: the dump has no whole-number version/.test(metaOnly.lines[0]), /match no file of this dump folder/.test(metaOnly.text)], [1, true, false], label + ": " + metaOnly.text);
+  }
+});
+ok("--reply: a command that takes a reply refuses the cut list of its object form, and takes the whole one", () => {
+  const b = fresh();
+  setState(b, (st) => { delete st.next.cards; });
+  const st0 = fs.readFileSync(b.state, "utf8"), pinWith = (objs) => { fs.writeFileSync(b.state, st0); const rf = path.join(tmp, "objcut-reply-" + n + ".txt"); fs.writeFileSync(rf, objs.map((o) => JSON.stringify(o)).join("\n")); return cmd(b, "adopt", "--dump", b.dump, "--dumped", "--reply", rf); };
+  const first = dumpObjects(b.db, b.dump);
+  const ok1 = pinWith(first);
+  assert.equal(ok1.code, 0, ok1.text);
+  const marked = JSON.parse(JSON.stringify(first));
+  marked[marked.length - 1].db_read.next_cursor = "cursorOfTheNextPage";
+  const res = pinWith(marked);
+  assert.equal(res.code, 1, res.text);
+  assert.match(res.lines[0], /^--reply: the reply of the list of \S+ ends with a next_cursor, so the list was cut and a later page exists\. Call the data tool again with that cursor/);
+  assert.equal(writesOf(res.lines).length, 0, "nothing is printed to write");
+  // the page that follows ends the cut
+  const more = JSON.parse(JSON.stringify(marked[marked.length - 1])); delete more.db_read.next_cursor;
+  const ok2 = pinWith(marked.concat([more]));
+  assert.equal(ok2.code, 0, ok2.text);
 });
 ok("--reply: a reply of another read cannot pin the files of this dump (the data-loss case)", () => {
   const b = fresh();
