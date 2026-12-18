@@ -43,7 +43,7 @@ from pathlib import Path
 
 # The version of the helper, not of the plugin. Raise it by one when a file in launcher/helper/ changes,
 # and add its line to launcher/helper-version.txt. A test holds both to the files.
-HELPER_VERSION = 1
+HELPER_VERSION = 2
 HELPER_VERSION_RE = re.compile(rb"^HELPER_VERSION = ([0-9]{1,9})\r?$", re.M)
 TAB_ACTIONS = ("term", "tmux", "ssh", "agent")
 ACTIONS = TAB_ACTIONS + ("ide",)
@@ -78,6 +78,8 @@ ASK_MAX = 120
 # The most characters of the command and the folder in the question window. A longer entry does not open, because the
 # window would have to cut it.
 SHOWN_LIMIT = 1000
+# The longest word (a run with no space) in the zenity window text. A longer word gets line breaks (broken_lines).
+ZENITY_LINE_WIDTH = 80
 # A question that got Cancel or no answer stops the next question for that name for ASK_INTERVAL seconds.
 # The ceiling counts each name by itself: after ASK_CEILING such questions for one name in ASK_WINDOW
 # seconds, that name gets no question. Three permits a Cancel by mistake and two more tries.
@@ -123,6 +125,18 @@ ITERM_SCRIPT = """on run argv
     end if
   end tell
 end run"""
+
+# The zenity window of plain Linux (zenity_words). The text goes in one word, --text=<message>, with --no-markup. Then zenity
+# sets it as plain label text (src/msg.c, gtk_label_set_text) and runs no g_strcompress on it. Without --no-markup, zenity reads
+# Pango markup and unescapes each backslash in the text (g_strcompress), so the window would show other words than the helper runs.
+# A question has Cancel as the default button and a timeout. A note has one OK button and gives up after ZENITY_NOTE_SECONDS.
+ZENITY_NOTE_SECONDS = 15
+# The exit status of zenity: 0 is OK and 5 is the end of the timeout. Each other status is Cancel: a click on Cancel,
+# the Escape key or a closed window (1), an error of its options or of the display (255), and a signal.
+ZENITY_OK, ZENITY_TIMEOUT = 0, 5
+# zenity takes its exit statuses from these variables of its environment, so ZENITY_OK=1 would turn each OK into a
+# Cancel, and ZENITY_TIMEOUT=0 would turn the end of the wait into an OK. The helper starts zenity without them.
+ZENITY_STATUS_VARIABLES = tuple(prefix + name for prefix in ("ZENITY_", "DIALOG_") for name in ("OK", "CANCEL", "ESC", "EXTRA", "ERROR", "TIMEOUT"))
 
 NOTE_SCRIPT = """on run argv
   display dialog (item 1 of argv) with title "Board Launcher" buttons {"OK"} default button 1 giving up after 15
@@ -484,6 +498,7 @@ def installed():
 # same name in an earlier PATH folder could answer each question with OK.
 POWERSHELL_FIXED = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 OSASCRIPT = "/usr/bin/osascript"
+ZENITY = "/usr/bin/zenity"
 
 
 def saved_program(name, key):
@@ -503,13 +518,25 @@ def powershell_path():
     return saved_program("powershell.exe", "powershell") or (POWERSHELL_FIXED if os.path.lexists(POWERSHELL_FIXED) else None)
 
 
+def zenity_path():
+    """The program that shows the question window on plain Linux: the saved absolute path, else the fixed system path, else None."""
+    return saved_program("zenity", "zenity") or (ZENITY if os.path.lexists(ZENITY) else None)
+
+
 def is_wsl():
     return sys.platform == "linux" and "microsoft" in os.uname().release.lower()
 
 
+def is_plain_linux():
+    """True on Linux that is not WSL. A desktop there shows its window with zenity."""
+    return sys.platform == "linux" and not is_wsl()
+
+
 def has_window():
-    """True on a system where the helper can show a window: Windows with WSL, and macOS."""
-    return is_wsl() or sys.platform == "darwin"
+    """True on a system where the helper can try to show a window: Windows with WSL, macOS and Linux.
+
+    On plain Linux the window can still fail: it needs zenity and a graphical session, and dialog() gives None without them."""
+    return is_wsl() or sys.platform == "darwin" or is_plain_linux()
 
 
 def need(condition, message):
@@ -756,7 +783,7 @@ def runnable(path):
 def absent_programs(cfg, terminal_used=True):
     """The programs that a launch starts besides the program of the entry, and that this computer lacks: (role, program).
 
-    The roles are "confirm window" (powershell.exe on Windows with WSL, osascript on macOS) and "terminal"
+    The roles are "confirm window" (powershell.exe on Windows with WSL, osascript on macOS, zenity on plain Linux) and "terminal"
     (not for an ide entry, which opens no tab). The check starts nothing.
     """
     found = []
@@ -765,6 +792,10 @@ def absent_programs(cfg, terminal_used=True):
             found.append(("confirm window", "powershell.exe"))
     elif sys.platform == "darwin" and not runnable(OSASCRIPT):
         found.append(("confirm window", OSASCRIPT))
+    elif is_plain_linux():
+        zenity = zenity_path()
+        if not (zenity and runnable(zenity)):
+            found.append(("confirm window", zenity or ZENITY))
     terminal = cfg["terminal"]
     if terminal_used and terminal is not None:
         if terminal == "windows-terminal":
@@ -904,8 +935,14 @@ def check():
             print("absent program: the %s needs %s, which was not found" % (role, plain(program)))
         silent = not has_window()
         if silent:
-            print("no confirm window: this system can show none, and every entry asks first, so no entry can open here. Use Windows with WSL or macOS.")
-        if found or silent:
+            print("no confirm window: this system can show none, and every entry asks first, so no entry can open here. Use Linux, Windows with WSL or macOS.")
+        if is_plain_linux() and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            print("no graphical session: neither DISPLAY nor WAYLAND_DISPLAY is set in this shell, and the confirm window needs a graphical session. A link that your desktop opens has the environment of the desktop, so this can be fine here. Over ssh no entry can open.")
+        # The tab entries start the terminal of the configuration. Plain Linux has no default terminal.
+        no_terminal = cfg["terminal"] is None and any(cfg[a] for a in TAB_ACTIONS)
+        if no_terminal:
+            print('no terminal: the entries term, tmux, ssh and agent cannot open until the configuration sets "terminal" to {"argv": [...]}. The README has examples')
+        if found or silent or no_terminal:
             print("Edit these entries in %s" % config_path())
     for path, why in unsafe_files():
         print("unsafe file: %s: %s" % (plain(path), why))
@@ -960,7 +997,7 @@ def launch_command(cfg, action, target):
         return ["osascript", "-e", ITERM_SCRIPT, " ".join(shlex.quote(w) for w in again)]
     if isinstance(terminal, dict):
         return custom_terminal(cfg) + again
-    raise Failed("configuration: terminal is missing")
+    raise Failed('configuration: terminal is missing. Set "terminal" to {"argv": [...]}, the words of a terminal program that opens a tab and runs the rest of the command line. The README has examples')
 
 
 def state_ready():
@@ -1129,6 +1166,77 @@ def question_declined(action, target):
             raise no_state(path, why)
 
 
+def escape_start(line, at):
+    """True when line[at] is a backslash that begins an escape, not the second half of an escaped backslash."""
+    run = 0
+    while at - run - 1 >= 0 and line[at - run - 1] == "\\":
+        run += 1
+    return line[at] == "\\" and run % 2 == 0
+
+
+def break_before(line, start, end):
+    """The place for a break in line[start:end + 1]: end, or an earlier place when end falls inside a JSON escape.
+
+    The escapes are the ones that quoted() writes: a backslash and one character, or \\uXXXX with four hex digits. The break
+    moves back to before the escape. A backslash and a u that no four hex digits follow is plain text. It can return start
+    (a width of 1 reaches that); the caller then cuts at the width.
+    """
+    while end > start:
+        # Inside \uXXXX: the backslash is one of the 5 characters before the break.
+        inside = [at for at in range(max(start + 1, end - 5), end)
+                  if line[at:at + 2] == "\\u" and re.fullmatch("[0-9a-fA-F]{4}", line[at + 2:at + 6]) and escape_start(line, at)]
+        if inside:
+            end = min(inside)
+        # Right after a lone backslash, which is the first half of a two-character escape.
+        elif line[end - 1] == "\\" and escape_start(line, end - 1):
+            end -= 1
+        else:
+            break
+    return end
+
+
+def broken_word(word, width):
+    """The word with a line break after at most `width` characters, moved back so that it never falls inside an escape."""
+    out = []
+    start = 0
+    while len(word) - start > width:
+        end = break_before(word, start, start + width)
+        if end <= start:
+            # No place before the width: a hard cut, so that the loop always advances.
+            end = start + width
+        out.append(word[start:end])
+        start = end
+    out.append(word[start:])
+    return "\n".join(out)
+
+
+def broken_lines(message, width=ZENITY_LINE_WIDTH):
+    """The text of the zenity window, with a line break after at most `width` characters of a word that is longer than `width`.
+
+    A GTK label is as wide as its longest word, so one word of several hundred characters makes a window wider than the
+    screen, with the buttons out of reach. Only a run of more than `width` characters with no space (or tab), or a run of more than
+    `width` spaces, gets breaks. All other text is left to the word wrap of zenity. The breaks go in only here, after question_text has counted the command.
+    No character is lost or changed, only line breaks are added. A long word continues on the next line. A break never falls
+    inside an escape that quoted() wrote (\\uXXXX, \\", \\\\ and the others): it moves back to before the escape, so a line never ends in
+    a lone backslash or in half of a \\u escape.
+    """
+    # A run of spaces longer than the width is cut together with the characters that touch it. Text before that word stays on the first line.
+    pattern = "[^ \t\n]*(?: {%d,})[^ \t\n]*|[^ \t\n]{%d,}" % (width + 1, width + 1)
+    return re.sub(pattern, lambda run: broken_word(run.group(0), width), message)
+
+
+def zenity_words(program, message, wait, ask):
+    """The command line of the zenity window: a question with the buttons OK and Cancel, or a note with one button.
+
+    The message is the value of one --text= word, so that it never reads as an option of its own. A NUL in it raises
+    ValueError at the start of the program, and dialog() answers None for that. Long runs of characters get line breaks (broken_lines).
+    """
+    words = [program, "--question" if ask else "--warning", "--no-markup", "--title=Board Launcher", "--text=" + broken_lines(message), "--ok-label=OK"]
+    if ask:
+        words += ["--cancel-label=Cancel", "--default-cancel"]
+    return words + ["--timeout=%d" % (wait if ask else ZENITY_NOTE_SECONDS)]
+
+
 def dialog(message, ask):
     """Shows a message window, or asks a question with the buttons OK and Cancel.
 
@@ -1148,17 +1256,29 @@ def dialog(message, ask):
         env["WSLENV"] = ":".join(filter(None, [env.get("WSLENV"), "BOARD_LAUNCHER_NOTE"]))
     elif sys.platform == "darwin":
         argv = [OSASCRIPT, "-e", ASK_SCRIPT % wait if ask else NOTE_SCRIPT, message]
+    elif is_plain_linux():
+        program = zenity_path()
+        # A window needs a graphical session. Without one, zenity could only fail.
+        if not program or not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
+            return None
+        argv = zenity_words(program, message, wait, ask)
+        # zenity takes its exit statuses from its environment, and the answer is read from the status.
+        for name in ZENITY_STATUS_VARIABLES:
+            env.pop(name, None)
     else:
         return None
     try:
         # The helper waits, because its end can take the window with it.
         done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               env=env, timeout=wait + 30, cwd="/mnt/c" if is_wsl() and os.path.isdir("/mnt/c") else None)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
     if is_wsl():
         status = done.returncode
         return ANSWER_OK if status == ASK_OK else ANSWER_TIMEOUT if status == ASK_TIMEOUT else ANSWER_CANCEL
+    if is_plain_linux():
+        status = done.returncode
+        return ANSWER_OK if status == ZENITY_OK else ANSWER_TIMEOUT if status == ZENITY_TIMEOUT else ANSWER_CANCEL
     printed = done.stdout.strip()
     return ANSWER_OK if printed == b"OK" else ANSWER_TIMEOUT if printed == b"TIMEOUT" else ANSWER_CANCEL
 
@@ -1365,7 +1485,7 @@ def from_url(args):
     # Each listed name has its own slot, and one more slot limits all names together.
     # Every entry asks, so a system with no window opens none. Such a request takes no slot, and a dry run reports the same error.
     if not has_window():
-        raise Failed("no confirm window is possible on this system, so no entry can open here. Use Windows with WSL or macOS")
+        raise Failed("no confirm window is possible on this system, so no entry can open here. Use Linux, Windows with WSL or macOS")
     try:
         # The window text comes from the words that run. An entry that the window cannot show in full does not open.
         message = question_text(cfg, action, target)
@@ -1494,6 +1614,12 @@ def report():
         program = "iterm=%s handler=%s" % (
             "found" if any(os.path.isdir(a) for a in apps) else "missing",
             "found" if os.path.isdir(str(Path.home() / "Applications" / "Board Launcher.app")) else "missing")
+    elif is_plain_linux():
+        zenity = zenity_path()
+        system = sys.platform
+        program = "zenity=%s handler=%s" % (
+            "found" if zenity and runnable(zenity) else "missing",
+            "found" if os.path.isfile(str(Path.home() / ".local" / "share" / "applications" / "board-launcher.desktop")) else "missing")
     else:
         system, program = sys.platform, "-"
     return "board-launcher report: os=%s python=%d.%d helper=%d %s tmux=%s terminal=%s config=%s folders=%s programs=%s last=[%s]" % (

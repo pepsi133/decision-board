@@ -50,12 +50,17 @@ def module():
 
 
 WINDOW = module().has_window()
+# Plain Linux shows its window with zenity, which a test host may not have.
+PLAIN_LINUX = module().is_plain_linux()
 WITH_WINDOW = """
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("board_launcher", sys.argv[1])
 helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
 helper.has_window = lambda: True
+if helper.is_plain_linux():
+    # No test needs zenity. The program of the confirm window is one that every host has, so that no program counts as absent.
+    helper.ZENITY = sys.executable
 sys.exit(helper.main(sys.argv[2:]))
 """
 
@@ -64,10 +69,11 @@ def helper_argv(helper=HELPER):
     """The words that start the helper in a child that works with each kind of host.
 
     A system that can show no window refuses each entry that asks first, also in a dry run. There the child
-    loads the helper with a window, so that a test of the entries needs no particular host. The product rule
+    loads the helper with a window, so that a test of the entries needs no particular host. On plain Linux the child also takes a
+    program that exists in the place of zenity, so that no test depends on the packages of the host. The product rule
     that a system with no window opens nothing has its own tests (NoWindowTest) and is not changed here.
     """
-    return [sys.executable, "-I", helper] if WINDOW else [sys.executable, "-I", "-c", WITH_WINDOW, helper]
+    return [sys.executable, "-I", helper] if WINDOW and not PLAIN_LINUX else [sys.executable, "-I", "-c", WITH_WINDOW, helper]
 
 
 class Case(unittest.TestCase):
@@ -97,6 +103,9 @@ class Case(unittest.TestCase):
         full = dict(os.environ, BOARD_LAUNCHER_CONFIG=str(self.config), XDG_STATE_HOME=state,
                     BOARD_LAUNCHER_DRY_RUN="1")
         full.pop("WSL_DISTRO_NAME", None)
+        # A desktop session, so that the check of plain Linux prints no note about a missing graphical session. A test can pass its own value.
+        if not (full.get("DISPLAY") or full.get("WAYLAND_DISPLAY")):
+            full["DISPLAY"] = ":0"
         full.update(env or {})
         done = subprocess.run([*helper_argv(), *args], capture_output=True, text=True, env=full, timeout=20,
                               stdin=subprocess.DEVNULL)
@@ -1938,7 +1947,7 @@ class StateFolderTest(Case):
         self.assertEqual((self.mode(), list(self.folder.iterdir())), (0o775, []))
 
     def test_the_install_scripts_make_the_state_folder_private(self):
-        for name in ("install-windows.sh", "install-macos.sh"):
+        for name in ("install-windows.sh", "install-macos.sh", "install-linux.sh"):
             with self.subTest(name=name):
                 lines = [line.strip() for line in Path(HELPER).with_name(name).read_text().splitlines()]
                 self.assertIn('state="$HOME/.local/state/board-launcher"', lines)
@@ -2390,7 +2399,8 @@ class AbsentProgramTest(Case):
                 mock.patch.object(self.helper, "has_window", lambda: True),
                 mock.patch.object(self.helper, "is_wsl", lambda: False),
                 mock.patch.object(self.helper, "installed", lambda: {}),
-                mock.patch.object(self.helper, "OSASCRIPT", sys.executable)):
+                mock.patch.object(self.helper, "OSASCRIPT", sys.executable),
+                mock.patch.object(self.helper, "ZENITY", sys.executable)):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -2731,9 +2741,9 @@ class QuestionLimitTest(Case):
 
 
 class NoWindowTest(Case):
-    """A system that is not Windows with WSL and not macOS can show no confirm window."""
+    """A system that is not plain Linux, Windows with WSL or macOS can show no confirm window."""
 
-    SYSTEMS = (("linux", False, "linux"), ("wsl", True, "linux"), ("macos", False, "darwin"))
+    SYSTEMS = (("freebsd", False, "freebsd"), ("linux", False, "linux"), ("wsl", True, "linux"), ("macos", False, "darwin"))
 
     def on(self, helper, wsl, platform, dry="1"):
         stack = contextlib.ExitStack()
@@ -2751,18 +2761,18 @@ class NoWindowTest(Case):
             code = helper.main(list(args))
         return code, out.getvalue()
 
-    def test_only_windows_with_wsl_and_macos_have_a_confirm_window(self):
+    def test_only_linux_windows_with_wsl_and_macos_have_a_confirm_window(self):
         helper = module()
         for name, wsl, platform in self.SYSTEMS:
             with self.subTest(system=name), self.on(helper, wsl, platform):
-                self.assertIs(helper.has_window(), name != "linux")
+                self.assertIs(helper.has_window(), name != "freebsd")
 
-    NO_WINDOW = "no confirm window is possible on this system, so no entry can open here. Use Windows with WSL or macOS"
+    NO_WINDOW = "no confirm window is possible on this system, so no entry can open here. Use Linux, Windows with WSL or macOS"
 
     def test_check_says_plainly_that_no_entry_opens_on_a_system_without_a_window(self):
         helper = module()
         want = [
-            "no confirm window: this system can show none, and every entry asks first, so no entry can open here. Use Windows with WSL or macOS.",
+            "no confirm window: this system can show none, and every entry asks first, so no entry can open here. Use Linux, Windows with WSL or macOS.",
             "Edit these entries in %s" % self.config,
         ]
         for name, wsl, platform in self.SYSTEMS:
@@ -2770,7 +2780,7 @@ class NoWindowTest(Case):
                 code, out = self.main(helper, "--check")
                 self.assertEqual(code, 0, out)
                 lines = [line for line in out.splitlines() if not line.startswith(("missing folder", "absent program"))]
-                if name == "linux":
+                if name == "freebsd":
                     self.assertEqual(lines[-2:], want)
                     self.assertNotIn("confirm\": false", out)
                     self.assertNotIn("one click", out)
@@ -2780,7 +2790,7 @@ class NoWindowTest(Case):
     def test_a_system_without_a_window_opens_no_entry_and_the_log_says_so(self):
         helper = module()
         started, asked = [], []
-        with self.on(helper, False, "linux", dry="0"), mock.patch.object(helper, "start", started.append), \
+        with self.on(helper, False, "freebsd", dry="0"), mock.patch.object(helper, "start", started.append), \
                 mock.patch.object(helper, "dialog", lambda message, ask: asked.append(message)):
             code, out = self.main(helper, "board-launcher://agent/sample-project")
             self.assertEqual((code, json.loads(out)), (1, {"state": "error", "text": self.NO_WINDOW}))
@@ -2796,13 +2806,13 @@ class NoWindowTest(Case):
 
     def test_a_dry_run_reports_the_same_error_when_the_system_has_no_window(self):
         helper = module()
-        with self.on(helper, False, "linux"):
+        with self.on(helper, False, "freebsd"):
             for key in ("agent/sample-project", "tmux/demo", "tmux/plain", "term/home"):
                 code, out = self.main(helper, "board-launcher://" + key)
                 self.assertEqual((code, json.loads(out)), (1, {"state": "error", "text": self.NO_WINDOW}), key)
             code, out = self.main(helper, "board-launcher://tmux/other")
             self.assertEqual(json.loads(out)["text"], "target not listed", "an unlisted name keeps its own refusal")
-        with self.on(helper, False, "linux", dry="0"), mock.patch.object(helper, "start", lambda argv: None):
+        with self.on(helper, False, "freebsd", dry="0"), mock.patch.object(helper, "start", lambda argv: None):
             self.assertEqual(json.loads(self.main(helper, "board-launcher://agent/sample-project")[1])["text"], self.NO_WINDOW)
             self.assertEqual(sorted(p.name for p in (Path(self.tmp.name) / "s" / "board-launcher").iterdir()), ["log"],
                              "the refused launch takes no slot")
@@ -3287,13 +3297,13 @@ class ScriptTest(unittest.TestCase):
         return Path(HELPER).with_name(name).read_text()
 
     def test_the_install_scripts_print_what_each_entry_runs(self):
-        for name in ("install-windows.sh", "install-macos.sh"):
+        for name in ("install-windows.sh", "install-macos.sh", "install-linux.sh"):
             with self.subTest(name=name):
                 self.assertRegex(self.script(name), r'board_launcher\.py" --check')
                 self.assertIn("Read what each entry runs", self.script(name))
 
     def test_the_install_scripts_go_on_after_a_note_and_say_when_the_check_fails(self):
-        for name in ("install-windows.sh", "install-macos.sh"):
+        for name in ("install-windows.sh", "install-macos.sh", "install-linux.sh"):
             with self.subTest(name=name):
                 lines = [line.strip() for line in self.script(name).splitlines()]
                 self.assertIn('/usr/bin/env -u BOARD_LAUNCHER_CONFIG -u XDG_CONFIG_HOME -u XDG_STATE_HOME "$python" -I "$dest/board_launcher.py" --check || broken=1', lines)
@@ -3305,10 +3315,11 @@ class ScriptTest(unittest.TestCase):
                 self.assertEqual(lines[-1], "fi", "each other step comes before this end")
 
     def test_each_install_script_names_the_system_python_by_its_full_path(self):
-        windows, macos = self.script("install-windows.sh"), self.script("install-macos.sh")
+        windows, macos, linux = self.script("install-windows.sh"), self.script("install-macos.sh"), self.script("install-linux.sh")
         self.assertIn("\npython=/usr/bin/python3\n", windows)
         self.assertIn('\npython="/usr/bin/python3"\n', macos)
-        for name, text in (("install-windows", windows), ("install-macos", macos)):
+        self.assertIn('\npython="/usr/bin/python3"\n', linux)
+        for name, text in (("install-windows", windows), ("install-macos", macos), ("install-linux", linux)):
             with self.subTest(name=name):
                 self.assertNotIn("command -v python", text, "no Python from PATH")
                 self.assertEqual(text.count("python="), 1)
@@ -3327,9 +3338,10 @@ class ScriptTest(unittest.TestCase):
         return "".join(match.group(0) for match in found)
 
     def test_the_install_scripts_write_each_file_through_a_temporary_file_in_a_private_folder(self):
-        windows, macos = self.script("install-windows.sh"), self.script("install-macos.sh")
+        windows, macos, linux = self.script("install-windows.sh"), self.script("install-macos.sh"), self.script("install-linux.sh")
         self.assertEqual(self.functions("install-windows.sh"), self.functions("install-macos.sh"))
-        for name, text in (("install-windows", windows), ("install-macos", macos)):
+        self.assertEqual(self.functions("install-linux.sh"), self.functions("install-macos.sh"))
+        for name, text in (("install-windows", windows), ("install-macos", macos), ("install-linux", linux)):
             with self.subTest(name=name):
                 lines = [line.strip() for line in text.splitlines()]
                 self.assertNotRegex(text, r"(?m)^\s*install ", "no file is written in place")
@@ -3406,7 +3418,7 @@ class ScriptTest(unittest.TestCase):
             new.chmod(0o700)
 
     def test_each_script_parses(self):
-        for name in ("install-windows.sh", "install-macos.sh", "uninstall-windows.sh", "uninstall-macos.sh"):
+        for name in ("install-windows.sh", "install-macos.sh", "install-linux.sh", "uninstall-windows.sh", "uninstall-macos.sh", "uninstall-linux.sh"):
             with self.subTest(name=name):
                 done = subprocess.run(["bash", "-n", str(Path(HELPER).with_name(name))], capture_output=True, text=True)
                 self.assertEqual((done.returncode, done.stderr), (0, ""))
@@ -3415,7 +3427,9 @@ class ScriptTest(unittest.TestCase):
         windows, macos = self.script("install-windows.sh"), self.script("install-macos.sh")
         self.assertIn('-e $python -I $dest/board_launcher.py \\"%1\\"', windows)
         self.assertIn('quoted form of "$(as_text "$python")" & " -I " & quoted form of "$(as_text "$dest/board_launcher.py")"', macos)
-        for text in (windows, macos):
+        linux = self.script("install-linux.sh")
+        self.assertIn('Exec=$python -I $dest/board_launcher.py %u', linux)
+        for text in (windows, macos, linux):
             self.assertNotRegex(text, r'python"? "?\$dest/board_launcher\.py', "no start of the helper without -I")
 
     def test_the_windows_command_starts_the_helper_without_a_console_window(self):
@@ -3446,7 +3460,7 @@ class ScriptTest(unittest.TestCase):
         self.assertIn('echo "Test it: open \\"$link\\""', lines)
 
     def test_each_install_script_runs_the_helper_without_the_configuration_variable(self):
-        for name in ("install-windows.sh", "install-macos.sh"):
+        for name in ("install-windows.sh", "install-macos.sh", "install-linux.sh"):
             with self.subTest(name=name):
                 text = self.script(name)
                 calls = [line.strip() for line in text.splitlines() if "$dest/board_launcher.py" in line and not line.strip().startswith(("#", "echo", "put", "put "))
@@ -3478,7 +3492,7 @@ class ScriptTest(unittest.TestCase):
         fake = Path(tmp.name) / "fake.sh"
         fake.write_text('#!/bin/sh\nprintf "%s" "${BOARD_LAUNCHER_CONFIG-unset}${XDG_CONFIG_HOME-unset}${XDG_STATE_HOME-unset}"\n')
         fake.chmod(0o700)
-        for name in ("install-windows.sh", "install-macos.sh"):
+        for name in ("install-windows.sh", "install-macos.sh", "install-linux.sh"):
             with self.subTest(name=name):
                 call = [line.strip() for line in self.script(name).splitlines() if "--test-link" in line and "env -u" in line][0]
                 call = call[call.index("env -u"):call.index(" 2>/dev/null")]
@@ -3488,7 +3502,7 @@ class ScriptTest(unittest.TestCase):
                 self.assertEqual((done.returncode, done.stdout), (0, "unsetunsetunset"))
 
     def test_the_install_scripts_use_the_default_folders_and_say_that_they_ignore_xdg_variables(self):
-        for name in ("install-windows.sh", "install-macos.sh"):
+        for name in ("install-windows.sh", "install-macos.sh", "install-linux.sh"):
             with self.subTest(name=name):
                 text = self.script(name)
                 self.assertIn('config="$HOME/.config/board-launcher/config.json"', text)
@@ -3539,7 +3553,7 @@ class ScriptTest(unittest.TestCase):
         self.assertIn('case "$reg" in /*) ;; *) reg="" ;; esac', lines)
 
     def test_uninstall_removes_no_state_file_through_a_link_and_removes_them_in_a_folder(self):
-        for name in ("uninstall-windows.sh", "uninstall-macos.sh"):
+        for name in ("uninstall-windows.sh", "uninstall-macos.sh", "uninstall-linux.sh"):
             with self.subTest(name=name):
                 lines = self.script(name).splitlines()
                 first = [i for i, line in enumerate(lines) if line.startswith("state=")][0]
@@ -3570,7 +3584,8 @@ class ScriptTest(unittest.TestCase):
                 self.assertEqual((done.returncode, done.stdout, sorted(p.name for p in real.iterdir())), (0, "Removed the state files of %s\n" % real, ["keep"]))
 
     def test_uninstall_removes_no_helper_file_through_a_link(self):
-        for name, files in (("uninstall-windows.sh", ("board_launcher.py", "install.json")), ("uninstall-macos.sh", ("board_launcher.py",))):
+        for name, files in (("uninstall-windows.sh", ("board_launcher.py", "install.json")), ("uninstall-macos.sh", ("board_launcher.py",)),
+                            ("uninstall-linux.sh", ("board_launcher.py", "install.json"))):
             with self.subTest(name=name):
                 lines = self.script(name).splitlines()
                 first = [i for i, line in enumerate(lines) if line.startswith('if [ -L "$dest" ]')][0]
@@ -3598,7 +3613,7 @@ class ScriptTest(unittest.TestCase):
                 self.assertIn("Removed the helper", done.stdout)
 
     def test_uninstall_says_what_stays(self):
-        for name in ("uninstall-windows.sh", "uninstall-macos.sh"):
+        for name in ("uninstall-windows.sh", "uninstall-macos.sh", "uninstall-linux.sh"):
             with self.subTest(name=name):
                 text = self.script(name)
                 self.assertIn('\\"Always allow\\"', text)
@@ -3671,7 +3686,7 @@ class ScriptTest(unittest.TestCase):
                 self.assertEqual(words[at - 3:at], ['"C:\\Windows\\System32\\wsl.exe"', "-d", "Sample"])
 
     def test_uninstall_removes_the_mark_of_each_name(self):
-        for name in ("uninstall-windows.sh", "uninstall-macos.sh"):
+        for name in ("uninstall-windows.sh", "uninstall-macos.sh", "uninstall-linux.sh"):
             with self.subTest(name=name):
                 self.assertIn(' "$state"/last.*', self.script(name))
                 self.assertIn(' "$state"/ask.* "$state"/declined.*', self.script(name))
@@ -3680,6 +3695,896 @@ class ScriptTest(unittest.TestCase):
         for mark in [own] + ceiling + total:
             self.assertRegex(mark.name, r"^(ask|declined)\.[a-z0-9.-]+$")
         self.assertEqual((len(ceiling), len(total)), (3, 6))
+
+
+def parse_exec(line, url):
+    """The Exec value of a desktop entry as the Desktop Entry Specification reads it: the escapes of a string value first, then the
+    double quotes (inside them a backslash escapes a double quote, a backtick, a dollar sign and a backslash), then the field codes."""
+    text = re.sub(r"\\(.)", lambda m: {"s": " ", "n": "\n", "t": "\t", "r": "\r", "\\": "\\"}.get(m.group(1), m.group(0)), line)
+    words, current, quoted, started, at = [], "", False, False, 0
+    while at < len(text):
+        char = text[at]
+        if quoted and char == "\\" and at + 1 < len(text) and text[at + 1] in '"` $\\':
+            current += text[at + 1]
+            at += 2
+            continue
+        if char == '"':
+            quoted = not quoted
+            started = True
+        elif not quoted and char in " \t":
+            if started or current:
+                words.append(current)
+            current, started = "", False
+        else:
+            current += char
+        at += 1
+    if started or current:
+        words.append(current)
+    return [w.replace("%%", "\0").replace("%u", url).replace("\0", "%") for w in words]
+
+
+class LinuxWindowTest(Case):
+    """The confirm window of plain Linux is zenity. A stand-in program takes its place, so no window shows."""
+
+    def setUp(self):
+        super().setUp()
+        self.helper = module()
+        self.seen = Path(self.tmp.name) / "seen"
+        self.seen.mkdir()
+        self.set_status(0)
+        self.fake = str(Path(self.tmp.name) / "zenity")
+        # The stand-in writes each word of its command line, a part of its environment and its input. It ends with the status of the file.
+        Path(self.fake).write_text("\n".join((
+            "#!/bin/sh",
+            "d=%s" % shlex.quote(str(self.seen)),
+            'n=0; [ -e "$d/count" ] && n="$(cat "$d/count")"; echo $((n + 1)) > "$d/count"',
+            'printf "%s\\0" "$@" > "$d/argv"',
+            'printf "%s\\0" "${ZENITY_OK-unset}" "${ZENITY_CANCEL-unset}" "${ZENITY_ESC-unset}" "${ZENITY_EXTRA-unset}" "${ZENITY_ERROR-unset}" '
+            '"${ZENITY_TIMEOUT-unset}" "${DIALOG_OK-unset}" "${DIALOG_CANCEL-unset}" "${DIALOG_TIMEOUT-unset}" > "$d/env"',
+            'cat > "$d/stdin"',
+            's="$(cat "$d/status")"',
+            '[ "$s" = kill ] && kill -9 $$',
+            'echo reached > "$d/reached"',
+            'exit "$s"')) + "\n")
+        os.chmod(self.fake, 0o755)
+
+    def set_status(self, status):
+        (self.seen / "status").write_text(str(status))
+
+    def words(self, name="argv"):
+        data = (self.seen / name).read_bytes()
+        words = [os.fsdecode(w) for w in data.split(b"\0")[:-1]]
+        return [self.fake] + words if name == "argv" else words
+
+    def runs(self):
+        return int((self.seen / "count").read_text()) if (self.seen / "count").exists() else 0
+
+    def no_question(self):
+        """No question window was shown: zenity did not run, or it ran for a note."""
+        self.assertTrue(self.runs() == 0 or self.words()[1] == "--warning")
+
+    def linux(self, program=None, display=True, **env):
+        """A plain Linux desktop: the system is named here, zenity is the stand-in, and the session has a display."""
+        stack = contextlib.ExitStack()
+        base = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY") and not k.startswith(("ZENITY_", "DIALOG_"))}
+        if display is True:
+            base["DISPLAY"] = ":0"
+        elif display:
+            base.update(display)
+        base.update(env)
+        stack.enter_context(mock.patch.dict(os.environ, base, clear=True))
+        stack.enter_context(mock.patch.object(self.helper, "is_wsl", lambda: False))
+        stack.enter_context(mock.patch.object(self.helper, "installed", lambda: {}))
+        stack.enter_context(mock.patch.object(self.helper, "ZENITY", program or self.fake))
+        stack.enter_context(mock.patch.object(self.helper, "acl_reader", lambda: (lambda fd, path, is_folder: False)))
+        stack.enter_context(mock.patch.object(self.helper, "sys", types.SimpleNamespace(
+            platform="linux", executable=sys.executable, stderr=sys.stderr, stdin=sys.stdin, version_info=sys.version_info)))
+        return stack
+
+    def test_the_program_is_the_system_zenity(self):
+        self.assertEqual(self.helper.ZENITY, "/usr/bin/zenity")
+
+    def test_only_the_status_0_is_a_yes_and_only_the_status_5_is_the_end_of_the_wait(self):
+        for status, want in ((0, "ok"), (5, "timeout"), (1, "cancel"), (2, "cancel"), (4, "cancel"), (6, "cancel"), (255, "cancel"), ("kill", "cancel")):
+            with self.subTest(status=status), self.linux():
+                self.set_status(status)
+                (self.seen / "reached").unlink(missing_ok=True)
+                self.assertEqual(self.helper.dialog("text", True), want)
+                # The stand-in writes this file after its kill line, so a stand-in that was killed by a signal never writes it.
+                self.assertEqual((self.seen / "reached").exists(), status != "kill", "the kill case ends by a signal, not by an exit status")
+
+    def test_the_question_has_fixed_words_with_cancel_as_the_default_and_the_text_in_one_word(self):
+        text = "A link asks to open term/home on this computer.\nOpen it?"
+        with self.linux():
+            self.assertEqual(self.helper.dialog(text, True), "ok")
+        self.assertEqual(self.words(), [self.fake, "--question", "--no-markup", "--title=Board Launcher", "--text=" + text, "--ok-label=OK",
+                                         "--cancel-label=Cancel", "--default-cancel", "--timeout=%d" % self.helper.ask_seconds(text)])
+        self.assertEqual((self.seen / "stdin").read_bytes(), b"", "the text does not come through the input")
+
+    def test_the_text_reaches_zenity_unchanged_and_never_as_an_option_or_markup(self):
+        texts = ['["a \\"quoted\\" word", "back\\\\slash", "\\u202e"]', "x \x26 y \x3cb\x3ebold\x3c/b\x3e \x26lt; \x26amp; \x3e", "tab\there\nline two\n\nline four",
+                 "--version", "-e", "%s %d %% $(exit 0) `exit 0` ; | \x26", "a\\nb \\t \\x41 \\101 \\\\", "right-to-left \u202e override", "caf\u00e9 \u0142"]
+        for ask in (True, False):
+            for text in texts:
+                with self.subTest(ask=ask, text=text), self.linux():
+                    self.helper.dialog(text, ask)
+                    words = self.words()
+                    self.assertEqual(words[:5], [self.fake, "--question" if ask else "--warning", "--no-markup", "--title=Board Launcher", "--text=" + text])
+                    self.assertEqual([w for w in words if w.startswith("--text=")], ["--text=" + text], "the text is one word")
+                    self.assertEqual(len(words), 9 if ask else 7)
+
+    def test_the_text_of_a_real_question_is_one_word_of_the_command_line(self):
+        self.write(dict(CONFIG, term={"build": {"cwd": "/srv/work", "argv": ["make", 'say "hi" \\ \u202e \x3cb\x3e \x26amp;']}}))
+        with self.linux(BOARD_LAUNCHER_CONFIG=str(self.config)):
+            message = self.helper.question_text(self.helper.load_config(), "term", "build")
+            self.helper.dialog(message, True)
+        self.assertIn('\\"hi\\"', message)
+        self.assertIn("\\\\", message)
+        self.assertIn("\\u202e", message)
+        self.assertIn("\x26amp;", message)
+        # The text is one word. Its only change is a line break after each 80 characters of a run.
+        self.assertEqual([w for w in self.words() if w.startswith("--text=")], ["--text=" + self.helper.broken_lines(message)])
+        self.assertEqual(self.helper.broken_lines(message).replace("\n", ""), message.replace("\n", ""))
+
+    def test_a_run_of_characters_gets_a_line_break_after_80_characters(self):
+        broken = self.helper.broken_lines
+        self.assertEqual(self.helper.ZENITY_LINE_WIDTH, 80)
+        self.assertEqual(broken("a" * 80), "a" * 80, "80 characters stay as they are")
+        self.assertEqual(broken("a" * 81), "a" * 80 + "\n" + "a")
+        self.assertEqual(broken("a" * 200), "a" * 80 + "\n" + "a" * 80 + "\n" + "a" * 40)
+        self.assertEqual(broken("a" * 160), "a" * 80 + "\n" + "a" * 80)
+        # A real line break starts a new run, and an empty line stays.
+        self.assertEqual(broken("x\n\n" + "b" * 90 + "\ny"), "x\n\n" + "b" * 80 + "\n" + "b" * 10 + "\ny")
+        self.assertEqual(broken(""), "")
+        self.assertEqual(broken("short text\nOpen it?"), "short text\nOpen it?")
+
+    def test_text_with_spaces_is_left_to_the_word_wrap_of_zenity(self):
+        broken = self.helper.broken_lines
+        # A line of 81 characters that has spaces gets no break, so a ":" never sits alone on the next line (the window of the ide question).
+        prose = "It starts this program at once, with no terminal tab. Each word is a JSON string:"
+        self.assertEqual(len(prose), 81)
+        self.assertEqual(broken(prose), prose)
+        long_prose = " ".join(["word"] * 60)
+        self.assertEqual(broken(long_prose), long_prose)
+        self.assertEqual(broken("a\tb " + "c" * 80 + " d\te"), "a\tb " + "c" * 80 + " d\te", "a word of exactly 80 stays")
+        # A long word between spaces and tabs is the only part that gets breaks.
+        self.assertEqual(broken("see " + "w" * 170 + "\tend"), "see " + "w" * 80 + "\n" + "w" * 80 + "\n" + "w" * 10 + "\tend")
+        # The word is counted from its first character, not from the start of the line.
+        self.assertEqual(broken("[\"tmux\", \"" + "k" * 85 + "\"]"), "[\"tmux\", " + "\"" + "k" * 79 + "\n" + "k" * 6 + "\"]")
+
+    def test_the_text_of_a_real_question_with_short_words_gets_no_break(self):
+        self.write(dict(CONFIG, term={"build": {"cwd": "/srv/work", "argv": ["make", "all"]}}))
+        with self.linux(BOARD_LAUNCHER_CONFIG=str(self.config)):
+            message = self.helper.question_text(self.helper.load_config(), "term", "build")
+        self.assertTrue(any(len(line) > 80 for line in message.split("\n")), "the prose has a line of more than 80 characters")
+        self.assertEqual(self.helper.broken_lines(message), message)
+
+    def test_a_long_run_of_spaces_in_a_word_wraps_and_loses_no_character(self):
+        broken = self.helper.broken_lines
+        text = "a" + " " * 900 + "b"
+        shown = broken(text)
+        self.assertEqual(shown.replace("\n", ""), text)
+        self.assertLessEqual(max(len(line) for line in shown.split("\n")), 80)
+        # Inside a command: the run of spaces gets its own breaks, so no line holds more than 80 spaces. The text before the word
+        # stays on the first line, so that line can be longer; every other line holds at most 80.
+        text = '["touch", "a' + " " * 900 + 'b"]'
+        shown = broken(text)
+        self.assertEqual(shown.replace("\n", ""), text)
+        self.assertLessEqual(max(len(line) - len(line.lstrip(" ")) for line in shown.split("\n")), 80)
+        self.assertLessEqual(max(len(line) for line in shown.split("\n")[1:]), 80)
+        self.assertEqual(broken(" " * 80), " " * 80)
+
+    def test_a_break_counts_a_backslash_u_as_an_escape_only_with_four_hex_digits(self):
+        broken = self.helper.broken_lines
+        bs = chr(92)
+        # Text with many bare \u (no hex digits): the breaks stay far apart, no line of 1 or 2 characters.
+        for pad in range(0, 8):
+            text = "x" * pad + (bs + "u") * 300
+            with self.subTest(pad=pad):
+                shown = broken(text)
+                self.assertEqual(shown.replace("\n", ""), text)
+                lines = shown.split("\n")
+                self.assertLessEqual(max(len(line) for line in lines), 80)
+                self.assertGreaterEqual(min(len(line) for line in lines[:-1]), 78)
+        # With four hex digits it is an escape and the break moves back; with three it is plain text and the break may fall inside.
+        self.assertEqual(broken("x" * 77 + bs + "u202e" + "y"), "x" * 77 + "\n" + bs + "u202ey")
+        self.assertEqual(broken("x" * 77 + bs + "u202" + "yy"), "x" * 77 + bs + "u2" + "\n" + "02yy")
+        self.assertEqual(broken("x" * 77 + bs + "u20g2" + "yy"), "x" * 77 + bs + "u2" + "\n" + "0g2yy")
+
+    def test_a_break_that_finds_no_place_is_a_hard_cut_and_the_loop_ends(self):
+        broken = self.helper.broken_lines
+        bs = chr(92)
+        # Width 1 over two backslashes: the only place before the width is the start. The cut falls at the width instead of looping.
+        self.assertEqual(broken(bs + bs, 1), bs + "\n" + bs)
+        self.assertEqual(broken(bs * 5, 1), "\n".join([bs] * 5))
+        # The same through a function that finds no place at all.
+        with mock.patch.object(self.helper, "break_before", lambda line, start, end: start):
+            self.assertEqual(broken("a" * 10, 4), "aaaa\naaaa\naa")
+            self.assertEqual(broken("b" * 4 + " " + "c" * 9, 4), "bbbb " + "cccc\ncccc\nc")
+
+    def test_a_break_never_falls_inside_an_escape_of_the_quoted_command(self):
+        broken = self.helper.broken_lines
+        bs = chr(92)
+        # The 80th character ends inside \u202e: the break moves back to before the backslash.
+        text = "x" * 75 + bs + "u202e" + "yy"
+        self.assertEqual(broken(text), "x" * 75 + "\n" + bs + "u202eyy")
+        # Every place of the escape is tried: no line ends in \, \u, \u2, \u20 or \u202.
+        for pad in range(70, 80):
+            text = "x" * pad + bs + "u202e" + "z" * 10
+            with self.subTest(pad=pad):
+                shown = broken(text)
+                self.assertEqual(shown.replace("\n", ""), text)
+                for line in shown.split("\n"):
+                    self.assertLessEqual(len(line), 80)
+                    self.assertNotRegex(line, r"\\(u[0-9a-f]{0,3})?$")
+        # A break after the backslash of \" moves back to before it, so the next line does not start with a lone quote.
+        text = "x" * 79 + bs + '"rm'
+        self.assertEqual(broken(text), "x" * 79 + "\n" + bs + '"rm')
+        # \\ is one escape: a break between its two backslashes moves back, a break after it stays.
+        self.assertEqual(broken("x" * 79 + bs + bs + "ab"), "x" * 79 + "\n" + bs + bs + "ab")
+        self.assertEqual(broken("x" * 78 + bs + bs + "ab"), "x" * 78 + bs + bs + "\n" + "ab")
+        # A backslash that is the second half of \\ followed by u is plain text, not the start of \\u: the break may fall after it.
+        text = "x" * 77 + bs + bs + "u2"
+        self.assertEqual(broken(text), "x" * 77 + bs + bs + "u" + "\n" + "2")
+        # An escape that is wider than the room left is never cut, however many follow each other.
+        text = (bs + "u202e") * 40
+        shown = broken(text)
+        self.assertEqual(shown.replace("\n", ""), text)
+        self.assertTrue(all(len(line) <= 80 and line.endswith("e") for line in shown.split("\n")[:-1]), shown)
+
+    def test_zenity_gets_a_long_word_in_runs_of_at_most_80_characters_and_loses_no_character(self):
+        word = "W" * 900
+        text = "Open this command?\n[\"tmux\", \"" + word + "\"]\nOpen it?"
+        for ask in (True, False):
+            with self.subTest(ask=ask), self.linux():
+                self.helper.dialog(text, ask)
+                shown = [w for w in self.words() if w.startswith("--text=")]
+                self.assertEqual(len(shown), 1)
+                self.assertLessEqual(max(len(run) for run in re.findall(r"[^ \t\n]+", shown[0][len("--text="):])), 80)
+                self.assertEqual(shown[0][len("--text="):].replace("\n", ""), text.replace("\n", ""), "only line breaks were added")
+
+    def test_the_breaks_come_after_the_limit_of_the_command_so_a_long_entry_still_opens(self):
+        # The limit counts the command as question_text builds it. The breaks that the window gets later do not count.
+        self.write(dict(CONFIG, term={"build": {"cwd": "/srv/work", "argv": ["make", "x" * 700]}}))
+        with self.linux(BOARD_LAUNCHER_CONFIG=str(self.config)):
+            cfg = self.helper.load_config()
+            message = self.helper.question_text(cfg, "term", "build")
+            self.assertGreater(len(message), 900, "a long command that is within the limit")
+            self.helper.dialog(message, True)
+            text = [w for w in self.words() if w.startswith("--text=")][0][len("--text="):]
+            self.assertGreater(len(text), len(message), "the window text has the added breaks")
+            self.assertLessEqual(max(len(run) for run in re.findall(r"[^ \t\n]+", text)), 80)
+            self.write(dict(CONFIG, term={"build": {"cwd": "/srv/work", "argv": ["make", "x" * 1100]}}))
+            with self.assertRaises(self.helper.Failed):
+                self.helper.question_text(self.helper.load_config(), "term", "build")
+
+    def test_the_note_is_a_warning_with_one_button_and_the_same_text_rule(self):
+        text = 'Could not open term/home.\nthe folder "x" \x26 \\ is missing\nLog: /home/user/.local/state/board-launcher/log'
+        with self.linux():
+            self.assertEqual(self.helper.dialog(text, False), "ok")
+        self.assertEqual(self.words(), [self.fake, "--warning", "--no-markup", "--title=Board Launcher", "--text=" + text, "--ok-label=OK", "--timeout=15"])
+
+    def test_the_wait_follows_the_one_rule_of_the_other_systems(self):
+        short, long_ = "x" * 100, "x" * 1000
+        for text in (short, long_):
+            with self.subTest(length=len(text)), self.linux():
+                self.helper.dialog(text, True)
+                self.assertIn("--timeout=%d" % self.helper.ask_seconds(text), self.words())
+        self.assertNotEqual(self.helper.ask_seconds(short), self.helper.ask_seconds(long_))
+
+    def test_no_zenity_and_no_graphical_session_give_no_answer_and_start_nothing(self):
+        with self.linux(program=self.tmp.name + "/absent/zenity"):
+            self.assertIsNone(self.helper.dialog("text", True))
+            self.assertIsNone(self.helper.dialog("text", False))
+        with self.linux(display=False):
+            self.assertIsNone(self.helper.dialog("text", True))
+            self.assertIsNone(self.helper.dialog("text", False))
+        with self.linux(display={"DISPLAY": ""}):
+            self.assertIsNone(self.helper.dialog("text", True), "an empty DISPLAY is no session")
+        self.assertEqual(self.runs(), 0)
+        with self.linux(display={"WAYLAND_DISPLAY": "wayland-0"}):
+            self.assertEqual(self.helper.dialog("text", True), "ok")
+        with self.linux(display={"DISPLAY": ":1"}):
+            self.assertEqual(self.helper.dialog("text", True), "ok")
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_zenity_that_does_not_start_is_never_a_yes(self):
+        plain_file = Path(self.tmp.name) / "plain-zenity"
+        plain_file.write_text("x")
+        plain_file.chmod(0o644)
+        for program in (str(plain_file), self.tmp.name):
+            with self.subTest(program=program), self.linux(program=program):
+                self.assertIsNone(self.helper.dialog("text", True))
+
+    def test_a_text_with_a_nul_character_is_no_answer(self):
+        with self.linux():
+            self.assertIsNone(self.helper.dialog("a\0b", True))
+        self.assertEqual(self.runs(), 0)
+
+    def test_zenity_never_comes_from_path(self):
+        folder = Path(self.tmp.name) / "onpath"
+        folder.mkdir()
+        shutil.copy(self.fake, str(folder / "zenity"))
+        path = {"PATH": str(folder) + ":" + os.environ.get("PATH", "")}
+        with self.linux(program=self.tmp.name + "/absent/zenity", **path):
+            self.assertIsNone(self.helper.zenity_path())
+            self.assertIsNone(self.helper.dialog("text", True), "a zenity on PATH does not answer")
+        self.assertEqual(self.runs(), 0)
+        with self.linux(**path):
+            self.assertEqual(self.helper.zenity_path(), self.fake, "without a saved path, the fixed system path")
+
+    def test_a_saved_zenity_path_wins_when_it_is_absolute_and_a_relative_one_is_not_used(self):
+        other = Path(self.tmp.name) / "saved" / "zenity"
+        other.parent.mkdir()
+        shutil.copy(self.fake, str(other))
+        shutil.copy(self.fake, str(other.parent / "other-name"))
+        with self.linux(program=self.tmp.name + "/absent/zenity"):
+            with mock.patch.object(self.helper, "installed", lambda: {"zenity": str(other)}):
+                self.assertEqual(self.helper.zenity_path(), str(other))
+                self.assertEqual(self.helper.dialog("text", True), "ok")
+            with mock.patch.object(self.helper, "installed", lambda: {"zenity": "saved/zenity"}):
+                self.assertIsNone(self.helper.zenity_path())
+            with mock.patch.object(self.helper, "installed", lambda: {"zenity": str(other.parent / "other-name")}):
+                self.assertIsNone(self.helper.zenity_path(), "the saved file must be named zenity")
+
+    def test_zenity_gets_no_variable_that_changes_its_exit_status(self):
+        names = ("ZENITY_OK", "ZENITY_CANCEL", "ZENITY_ESC", "ZENITY_EXTRA", "ZENITY_ERROR", "ZENITY_TIMEOUT", "DIALOG_OK", "DIALOG_CANCEL", "DIALOG_TIMEOUT")
+        with self.linux(**{name: "0" for name in names}):
+            self.set_status(1)
+            self.assertEqual(self.helper.dialog("text", True), "cancel")
+        self.assertEqual(self.words("env"), ["unset"] * len(names))
+        for name in ("OK", "CANCEL", "ESC", "EXTRA", "ERROR", "TIMEOUT"):
+            self.assertIn("ZENITY_" + name, self.helper.ZENITY_STATUS_VARIABLES)
+            self.assertIn("DIALOG_" + name, self.helper.ZENITY_STATUS_VARIABLES)
+
+    def test_plain_linux_has_a_window_only_where_it_is_not_wsl(self):
+        with self.linux():
+            self.assertTrue(self.helper.has_window())
+            self.assertTrue(self.helper.is_plain_linux())
+        with self.linux(), mock.patch.object(self.helper, "is_wsl", lambda: True):
+            self.assertTrue(self.helper.has_window())
+            self.assertFalse(self.helper.is_plain_linux())
+
+    def real(self, key, answer=0):
+        """A launch in this process on plain Linux. zenity is the stand-in that ends with the status "answer"."""
+        self.set_status(answer)
+        started, logs = [], []
+        env = {"BOARD_LAUNCHER_CONFIG": str(self.config), "XDG_STATE_HOME": self.tmp.name + "/s", "BOARD_LAUNCHER_DRY_RUN": "0"}
+
+        def start(argv):
+            # The record of the launch is in the log before the program starts.
+            log = Path(self.tmp.name) / "s" / "board-launcher" / "log"
+            logs.append(log.read_text() if log.exists() else "")
+            started.append(argv)
+
+        out = io.StringIO()
+        with self.linux(**env), mock.patch.object(self.helper, "start", start), contextlib.redirect_stdout(out):
+            code = self.helper.main(["board-launcher://" + key])
+        return code, json.loads(out.getvalue()), started, logs
+
+    def test_ok_opens_the_entry_and_the_log_has_its_record_before_the_start(self):
+        code, reply, started, logs = self.real("tmux/demo", 0)
+        self.assertEqual((code, reply["state"], len(started), self.runs()), (0, "ok", 1, 1))
+        self.assertEqual(len(logs), 1)
+        self.assertRegex(logs[0], r" ok tmux/demo\n$")
+        self.assertIn("A link asks to open tmux/demo on this computer.", self.words()[4])
+
+    def test_cancel_and_the_end_of_the_wait_open_nothing(self):
+        for answer, text in ((1, "cancelled"), (5, "no answer in 30 s"), (255, "cancelled")):
+            with self.subTest(answer=answer):
+                shutil.rmtree(self.tmp.name + "/s", ignore_errors=True)
+                code, reply, started, logs = self.real("tmux/demo", answer)
+                self.assertEqual((code, reply["state"], started), (2, "refused", []))
+                self.assertIn("not confirmed", reply["text"])
+                self.assertIn(text, (Path(self.tmp.name) / "s" / "board-launcher" / "log").read_text())
+
+    def test_no_zenity_or_no_display_refuses_with_the_plain_message_and_opens_nothing(self):
+        for name, patch in (("no zenity", {"program": self.tmp.name + "/absent/zenity"}), ("no display", {"display": False})):
+            with self.subTest(case=name):
+                shutil.rmtree(self.tmp.name + "/s", ignore_errors=True)
+                started, out = [], io.StringIO()
+                env = {"BOARD_LAUNCHER_CONFIG": str(self.config), "XDG_STATE_HOME": self.tmp.name + "/s", "BOARD_LAUNCHER_DRY_RUN": "0"}
+                with self.linux(**patch, **env), mock.patch.object(self.helper, "start", started.append), contextlib.redirect_stdout(out):
+                    code = self.helper.main(["board-launcher://tmux/demo"])
+                self.assertEqual((code, json.loads(out.getvalue())["text"], started), (1, "could not ask for confirmation", []))
+        self.assertEqual(self.runs(), 0)
+
+    def test_a_log_that_cannot_be_written_stops_the_launch_before_the_question(self):
+        (Path(self.tmp.name) / "s" / "board-launcher" / "log").mkdir(parents=True)
+        code, reply, started, logs = self.real("tmux/demo", 0)
+        self.assertEqual((code, reply["state"], started), (1, "error", []))
+        self.assertIn("log", reply["text"])
+        self.no_question()
+
+    def test_a_log_that_is_a_link_stops_the_launch_too(self):
+        folder = Path(self.tmp.name) / "s" / "board-launcher"
+        folder.mkdir(parents=True)
+        (folder / "log").symlink_to(Path(self.tmp.name) / "kept.txt")
+        code, reply, started, logs = self.real("tmux/demo", 0)
+        self.assertEqual((code, reply["state"], started), (1, "error", []))
+        self.assertFalse((Path(self.tmp.name) / "kept.txt").exists())
+        self.no_question()
+
+    def test_an_entry_that_the_window_cannot_show_in_full_does_not_open(self):
+        self.write(dict(CONFIG, term={"long": {"argv": ["x" * 1100]}}))
+        code, reply, started, logs = self.real("term/long", 0)
+        self.assertEqual((code, reply["state"], started), (1, "error", []))
+        self.assertIn("longer than %d characters" % self.helper.SHOWN_LIMIT, reply["text"])
+        self.no_question()
+        self.write(dict(CONFIG, term={"edge": {"argv": ["x" * 600]}}))
+        self.assertEqual(self.real("term/edge", 0)[0], 0)
+
+    def test_a_note_window_is_a_zenity_warning(self):
+        code, reply, started, logs = self.real("tmux/other", 0)
+        self.assertEqual((code, reply["state"], started), (2, "refused", []))
+        words = self.words()
+        self.assertEqual(words[1], "--warning")
+        self.assertIn("A link asked for a key that is not in your configuration.", words[4])
+
+    def test_a_tab_entry_without_a_terminal_is_refused_with_the_key_to_set_and_an_ide_entry_opens(self):
+        self.write({k: v for k, v in CONFIG.items() if k != "terminal"})
+        for key in ("tmux/demo", "term/home", "ssh/lab-vm-01", "agent/sample-project"):
+            with self.subTest(key=key):
+                code, reply, started, logs = self.real(key, 0)
+                self.assertEqual((code, reply["state"], started), (1, "error", []))
+                self.assertIn('Set "terminal" to {"argv": [...]}', reply["text"])
+        self.assertEqual(self.runs(), 1, "the one window is the note about the first refusal, and no question")
+        self.no_question()
+        shutil.rmtree(self.tmp.name + "/s", ignore_errors=True)
+        code, reply, started, logs = self.real("ide/sample-project", 0)
+        self.assertEqual((code, reply["state"], started), (0, "ok", [["ide-bin", "--flag", "/srv/sample project"]]))
+
+    def test_a_custom_terminal_is_the_start_of_the_tab_command(self):
+        self.write(dict(CONFIG, terminal={"argv": ["xfce4-terminal", "--tab", "-x"]}))
+        code, reply, started, logs = self.real("tmux/demo", 0)
+        self.assertEqual(code, 0)
+        self.assertEqual(started[0][:3], ["xfce4-terminal", "--tab", "-x"])
+        self.assertEqual(started[0][4:7], ["-I", HELPER, "--run"])
+        self.assertIn('"xfce4-terminal", "--tab", "-x"', self.words()[4])
+
+    def dry(self, *args, **patch):
+        out = io.StringIO()
+        env = {"BOARD_LAUNCHER_CONFIG": str(self.config), "XDG_STATE_HOME": self.tmp.name + "/s", "BOARD_LAUNCHER_DRY_RUN": "1"}
+        with self.linux(**patch, **env), contextlib.redirect_stdout(out):
+            code = self.helper.main(list(args))
+        return code, out.getvalue()
+
+    def test_a_dry_run_and_the_check_name_an_absent_zenity_as_the_confirm_window(self):
+        self.write(dict(CONFIG, terminal={"argv": [sys.executable]}))
+        absent = self.tmp.name + "/absent/zenity"
+        code, out = self.dry("board-launcher://tmux/demo", program=absent)
+        self.assertEqual((code, json.loads(out)["absent"]), (0, ["confirm window: " + absent]))
+        code, out = self.dry("--check", program=absent)
+        self.assertIn("absent program: the confirm window needs %s, which was not found" % absent, out.splitlines())
+        code, out = self.dry("board-launcher://tmux/demo")
+        self.assertEqual((code, "absent" in json.loads(out)), (0, False))
+        code, out = self.dry("--check")
+        self.assertNotIn("confirm window", out)
+        self.assertEqual(self.runs(), 0, "a dry run and a check show no window")
+
+    def test_a_zenity_that_is_not_executable_counts_as_absent(self):
+        plain_file = Path(self.tmp.name) / "plain-zenity"
+        plain_file.write_text("x")
+        plain_file.chmod(0o644)
+        with self.linux(program=str(plain_file)):
+            self.assertEqual(self.helper.absent_programs({"terminal": None, "wt_path": None}), [("confirm window", str(plain_file))])
+
+    def test_the_check_says_that_the_confirm_window_needs_a_graphical_session(self):
+        self.write(dict(CONFIG, terminal={"argv": [sys.executable]}))
+        want = "no graphical session: neither DISPLAY nor WAYLAND_DISPLAY is set in this shell, and the confirm window needs a graphical session."
+        for display, shown in ((False, True), (True, False), ({"WAYLAND_DISPLAY": "wayland-0"}, False)):
+            with self.subTest(display=display):
+                code, out = self.dry("--check", display=display)
+                self.assertEqual(code, 0, "a note, not an error")
+                self.assertEqual(any(line.startswith(want) for line in out.splitlines()), shown, out)
+
+    def test_the_check_says_that_tab_entries_need_a_terminal(self):
+        self.write({k: v for k, v in CONFIG.items() if k != "terminal"})
+        code, out = self.dry("--check")
+        self.assertEqual(code, 0)
+        self.assertIn("no terminal: the entries term, tmux, ssh and agent cannot open until the configuration sets", out)
+        self.write(dict(CONFIG, terminal={"argv": [sys.executable]}))
+        self.assertNotIn("no terminal", self.dry("--check")[1])
+        self.write({"ide": CONFIG["ide"], "ide_command": CONFIG["ide_command"]})
+        self.assertNotIn("no terminal", self.dry("--check")[1], "an ide entry needs no terminal")
+
+    def test_the_report_names_zenity_and_the_launcher_file(self):
+        def report(**patch):
+            out = io.StringIO()
+            with self.linux(**patch), contextlib.redirect_stdout(out):
+                self.assertEqual(self.helper.main(["--report"]), 0)
+            return out.getvalue()
+        text = report()
+        self.assertIn("os=linux ", text)
+        self.assertIn("helper=%d zenity=found handler=missing " % self.helper.HELPER_VERSION, text)
+        apps = Path(self.tmp.name) / ".local" / "share" / "applications"
+        apps.mkdir(parents=True)
+        (apps / "board-launcher.desktop").write_text("[Desktop Entry]\n")
+        self.assertIn("handler=found", report())
+        self.assertIn("zenity=missing", report(program=self.tmp.name + "/absent/zenity"))
+
+
+def run_script(name, home, path, args=(), env=None):
+    """Runs an install or an uninstall script of the helper with a home folder and a PATH of the test."""
+    full = {"PATH": path, "HOME": str(home)}
+    full.update(env or {})
+    return subprocess.run(["bash", str(Path(HELPER).with_name(name)), *args], capture_output=True, text=True, env=full, timeout=120,
+                          stdin=subprocess.DEVNULL, cwd=str(home))
+
+
+@unittest.skipUnless(os.path.exists("/usr/bin/python3"), "the install script names /usr/bin/python3")
+class LinuxInstallTest(unittest.TestCase):
+    """The install and the uninstall script of a Linux desktop run in a home folder of the test, with stand-ins for the system programs.
+
+    A stand-in uname gives the system that the script sees, so the scripts run on WSL and on macOS too."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(dir=os.path.realpath(tempfile.gettempdir()))
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.logs = self.root / "logs"
+        self.logs.mkdir()
+        self.make("uname", 'case "$1" in -r) echo "${FAKE_UNAME_R:-6.1.0-generic}";; *) echo "${FAKE_UNAME_S:-Linux}";; esac')
+        self.make("zenity", "exit 0")
+        self.make("update-desktop-database", 'echo "$@" >> "$FAKE_LOGS/update-desktop-database"')
+        # A stand-in of xdg-mime that keeps the default in mimeapps.list, as the generic script does.
+        self.make("xdg-mime", "\n".join((
+            'echo "$@" >> "$FAKE_LOGS/xdg-mime"',
+            'f="$HOME/.config/mimeapps.list"',
+            'case "$1" in',
+            '  default) mkdir -p "$HOME/.config"; [ -e "$f" ] || echo "[Default Applications]" > "$f"; echo "$3=$2;" >> "$f" ;;',
+            '  query) grep "^$3=" "$f" 2>/dev/null | tail -1 | sed -e "s/^[^=]*=//" -e "s/;.*//" ;;',
+            "esac")))
+        self.path = str(self.bin) + ":/usr/bin:/bin"
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.env = {"FAKE_LOGS": str(self.logs)}
+
+    def make(self, name, body):
+        path = self.bin / name
+        path.write_text("#!/bin/sh\n" + body + "\n")
+        path.chmod(0o755)
+
+    def run_(self, name, *args, home=None, path=None, **env):
+        return run_script(name, home or self.home, path or self.path, args, dict(self.env, **env))
+
+    def no_system_zenity(self):
+        if any(os.path.exists(p) for p in ("/usr/bin/zenity", "/bin/zenity")):
+            self.skipTest("this computer has a zenity in /usr/bin")
+
+    def installed_zenity(self):
+        return "/usr/bin/zenity" if os.path.exists("/usr/bin/zenity") else str(self.bin / "zenity")
+
+    def tree(self, home=None):
+        base = home or self.home
+        return sorted(str(p.relative_to(base)) for p in base.rglob("*"))
+
+    def test_a_dry_run_prints_the_paths_and_changes_nothing(self):
+        done = self.run_("install-linux.sh", "--dry-run")
+        self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
+        self.assertIn("Dry run: nothing changed.", done.stdout)
+        for text in ("Helper:        %s/.local/share/board-launcher/board_launcher.py" % self.home,
+                     "Launcher file: %s/.local/share/applications/board-launcher.desktop" % self.home,
+                     "Handler:       xdg-mime default board-launcher.desktop x-scheme-handler/board-launcher"):
+            self.assertIn(text, done.stdout)
+        self.assertEqual(self.tree(), [])
+        self.assertFalse((self.logs / "xdg-mime").exists())
+
+    def test_the_install_writes_exactly_these_files_and_registers_the_handler(self):
+        done = self.run_("install-linux.sh")
+        self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
+        lines = done.stdout.splitlines()
+        self.assertEqual(lines[-1], "installed helper version %d" % module().HELPER_VERSION)
+        self.assertTrue(any(line.startswith("board-launcher report: ") for line in lines))
+        self.assertIn("Your configuration allows these entries. Read what each entry runs:", lines)
+        self.assertEqual(self.tree(), sorted([
+            ".config", ".config/board-launcher", ".config/board-launcher/config.json", ".config/mimeapps.list",
+            ".local", ".local/share", ".local/share/applications", ".local/share/applications/board-launcher.desktop",
+            ".local/share/board-launcher", ".local/share/board-launcher/board_launcher.py", ".local/share/board-launcher/install.json",
+            ".local/state", ".local/state/board-launcher"]))
+        mode = lambda p: (self.home / p).stat().st_mode & 0o777
+        self.assertEqual([mode(".local/share/board-launcher"), mode(".local/state/board-launcher"), mode(".config/board-launcher")], [0o700] * 3)
+        self.assertEqual([mode(".local/share/board-launcher/board_launcher.py"), mode(".local/share/board-launcher/install.json"),
+                          mode(".config/board-launcher/config.json"), mode(".local/share/applications/board-launcher.desktop")], [0o755, 0o600, 0o600, 0o644])
+        self.assertEqual(json.loads((self.home / ".local/share/board-launcher/install.json").read_text()), {"zenity": self.installed_zenity()})
+        self.assertEqual((self.home / ".local/share/board-launcher/board_launcher.py").read_bytes(), Path(HELPER).read_bytes())
+        self.assertEqual((self.home / ".config/board-launcher/config.json").read_bytes(), EXAMPLE.read_bytes())
+        self.assertEqual((self.logs / "xdg-mime").read_text().splitlines(),
+                         ["default board-launcher.desktop x-scheme-handler/board-launcher", "query default x-scheme-handler/board-launcher"])
+        self.assertEqual((self.logs / "update-desktop-database").read_text().strip(), str(self.home / ".local/share/applications"))
+        self.assertEqual(done.stdout.count("xdg-open"), 1, "the script prints the test command and opens no link")
+
+    def test_the_launcher_file_starts_the_isolated_helper_with_the_url_as_the_last_word(self):
+        self.run_("install-linux.sh")
+        text = (self.home / ".local/share/applications/board-launcher.desktop").read_text()
+        entry = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+        self.assertEqual(text.splitlines()[0], "[Desktop Entry]")
+        self.assertEqual({k: entry[k] for k in ("Type", "NoDisplay", "Terminal", "MimeType")},
+                         {"Type": "Application", "NoDisplay": "true", "Terminal": "false", "MimeType": "x-scheme-handler/board-launcher;"})
+        url = "board-launcher://tmux/demo"
+        self.assertEqual(parse_exec(entry["Exec"], url), ["/usr/bin/python3", "-I", str(self.home / ".local/share/board-launcher/board_launcher.py"), url])
+        self.assertTrue(entry["Exec"].endswith(" %u"))
+        self.assertEqual(entry["Exec"].count("%"), 1)
+        # No word has a quote or an escape: xdg-open in its generic mode reads quotes as part of the word.
+        self.assertEqual(entry["Exec"], "/usr/bin/python3 -I %s/.local/share/board-launcher/board_launcher.py %%u" % self.home)
+        self.assertNotIn('"', entry["Exec"])
+        self.assertNotIn("\\", entry["Exec"])
+
+    def test_the_install_refuses_a_home_folder_that_would_need_quotes_in_the_exec_line(self):
+        names = ("home with space", 'quo"te', "dollar$sign", "back\\slash", "per%cent", "tick" + chr(96) + "s", "semi;colon\x26and (paren)", "sq'uote",
+                 "til~de", "star*", "what?", "h#sh", "co:lon", "lt<gt>", "pi|pe", "tab\there", "line\nbreak", "caf\u00e9")
+        for name in names:
+            for args in ((), ("--dry-run",)):
+                with self.subTest(home=name, args=args):
+                    home = self.root / name
+                    home.mkdir(exist_ok=True)
+                    done = self.run_("install-linux.sh", *args, home=home)
+                    self.assertEqual((done.returncode, done.stdout), (1, ""))
+                    self.assertIn("install-linux: the home folder ", done.stderr)
+                    self.assertIn("has a space or another special character", done.stderr)
+                    self.assertEqual(self.tree(home), [], "nothing is written")
+                    self.assertFalse((self.logs / "xdg-mime").exists(), "no handler is registered")
+
+    def test_the_exec_line_of_a_home_folder_with_plain_characters_has_no_quote(self):
+        for name in ("home-dir", "home_dir.v2", "h+m@e.x"):
+            with self.subTest(home=name):
+                home = self.root / name
+                home.mkdir()
+                done = self.run_("install-linux.sh", home=home)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                text = (home / ".local/share/applications/board-launcher.desktop").read_text()
+                exec_line = [line for line in text.splitlines() if line.startswith("Exec=")]
+                self.assertEqual(exec_line, ["Exec=/usr/bin/python3 -I %s/.local/share/board-launcher/board_launcher.py %%u" % home])
+                self.assertEqual(parse_exec(exec_line[0][5:], "board-launcher://term/home"),
+                                 ["/usr/bin/python3", "-I", str(home / ".local/share/board-launcher/board_launcher.py"), "board-launcher://term/home"])
+
+    def test_a_second_install_keeps_the_configuration_and_a_changed_helper_is_replaced(self):
+        self.run_("install-linux.sh")
+        config = self.home / ".config/board-launcher/config.json"
+        config.write_text('{"term": {"mine": {}}}')
+        helper = self.home / ".local/share/board-launcher/board_launcher.py"
+        helper.write_text("changed")
+        done = self.run_("install-linux.sh")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(config.read_text(), '{"term": {"mine": {}}}')
+        self.assertEqual(helper.read_bytes(), Path(HELPER).read_bytes())
+        self.assertIn("(exists, not changed)", done.stdout)
+
+    def test_the_install_ignores_the_variables_of_the_shell_and_says_so(self):
+        variables = dict(BOARD_LAUNCHER_CONFIG=str(self.root / "other.json"), XDG_CONFIG_HOME=str(self.root / "xc"), XDG_STATE_HOME=str(self.root / "xs"),
+                         XDG_DATA_HOME=str(self.root / "xd"))
+        done = self.run_("install-linux.sh", "--dry-run", **variables)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("The install ignores it and uses the configuration file named below: %s/.config/board-launcher/config.json" % self.home, done.stdout)
+        self.assertIn("The install ignores them", done.stdout)
+        self.assertIn("XDG_DATA_HOME is set to %s. The install ignores it" % variables["XDG_DATA_HOME"], done.stdout)
+        done = self.run_("install-linux.sh", **variables)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue((self.home / ".config/board-launcher/config.json").exists())
+        self.assertTrue((self.home / ".local/share/board-launcher/board_launcher.py").exists())
+        self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith(("xc", "xs", "xd", "other"))], [])
+
+    def test_the_install_refuses_wsl_and_macos_and_changes_nothing(self):
+        for name, env, words in (("WSL", {"FAKE_UNAME_R": "5.15.90.1-microsoft-standard-WSL2"}, "this is WSL. Run install-windows.sh"),
+                                 ("WSL 1", {"FAKE_UNAME_R": "4.4.0-19041-Microsoft"}, "this is WSL"),
+                                 ("macOS", {"FAKE_UNAME_S": "Darwin", "FAKE_UNAME_R": "23.1.0"}, "On macOS, run install-macos.sh")):
+            with self.subTest(system=name):
+                done = self.run_("install-linux.sh", **env)
+                self.assertEqual((done.returncode, done.stdout), (1, ""))
+                self.assertIn("install-linux: ", done.stderr)
+                self.assertIn(words, done.stderr)
+                self.assertEqual(self.tree(), [])
+
+    def test_the_install_refuses_when_zenity_is_absent_and_says_how_to_install_it(self):
+        self.no_system_zenity()
+        (self.bin / "zenity").unlink()
+        done = self.run_("install-linux.sh")
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn("zenity was not found", done.stderr)
+        self.assertIn("sudo apt install zenity", done.stderr)
+        self.assertIn("sudo dnf install zenity", done.stderr)
+        self.assertEqual(self.tree(), [])
+
+    def test_a_zenity_in_a_relative_path_entry_is_not_saved(self):
+        self.no_system_zenity()
+        for path, cwd in ((".", self.bin), ("bin", self.root)):
+            with self.subTest(path=path):
+                done = subprocess.run(["bash", str(Path(HELPER).with_name("install-linux.sh"))], capture_output=True, text=True, timeout=60,
+                                      env={"PATH": path + ":/usr/bin:/bin", "HOME": str(self.home)}, cwd=str(cwd))
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertIn("zenity was not found", done.stderr)
+                self.assertEqual(self.tree(), [])
+
+    def test_a_link_in_the_place_of_the_launcher_file_is_refused_and_not_written_through(self):
+        apps = self.home / ".local/share/applications"
+        apps.mkdir(parents=True)
+        kept = self.root / "kept.txt"
+        kept.write_text("keep")
+        (apps / "board-launcher.desktop").symlink_to(kept)
+        done = self.run_("install-linux.sh")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("is a link or not a regular file", done.stderr)
+        self.assertEqual(kept.read_text(), "keep")
+        self.assertFalse((self.logs / "xdg-mime").exists(), "no handler is registered for a file that was not written")
+
+    def test_the_install_fails_when_the_handler_is_not_ours_after_xdg_mime(self):
+        self.make("xdg-mime", 'case "$1" in default) exit 0 ;; query) echo other.desktop ;; esac')
+        done = self.run_("install-linux.sh")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("xdg-mime reports other.desktop for x-scheme-handler/board-launcher, not board-launcher.desktop", done.stderr)
+        self.assertEqual(done.stdout.splitlines()[-1], "installed helper version %d" % module().HELPER_VERSION)
+
+    def test_the_uninstall_refuses_wsl_and_macos_and_removes_nothing(self):
+        done = self.run_("install-linux.sh")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        before = self.tree()
+        listed = (self.home / ".config/mimeapps.list").read_text()
+        for name, env, words in (("WSL", {"FAKE_UNAME_R": "5.15.90.1-microsoft-standard-WSL2"}, "this is WSL. Run uninstall-windows.sh"),
+                                 ("WSL 1", {"FAKE_UNAME_R": "4.4.0-19041-Microsoft"}, "this is WSL"),
+                                 ("macOS", {"FAKE_UNAME_S": "Darwin", "FAKE_UNAME_R": "23.1.0"}, "On macOS, run uninstall-macos.sh")):
+            with self.subTest(system=name):
+                done = self.run_("uninstall-linux.sh", **env)
+                self.assertEqual((done.returncode, done.stdout), (1, ""))
+                self.assertIn("uninstall-linux: ", done.stderr)
+                self.assertIn(words, done.stderr)
+                self.assertEqual(self.tree(), before)
+                self.assertEqual((self.home / ".config/mimeapps.list").read_text(), listed)
+
+    def test_the_uninstall_removes_what_the_install_made_and_keeps_the_configuration(self):
+        self.run_("install-linux.sh")
+        state = self.home / ".local/state/board-launcher"
+        (state / "log").write_text("x")
+        (state / "last.term.home").write_text("x")
+        done = self.run_("uninstall-linux.sh")
+        self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
+        self.assertEqual(self.tree(), sorted([
+            ".config", ".config/board-launcher", ".config/board-launcher/config.json", ".config/mimeapps.list",
+            ".local", ".local/share", ".local/share/applications", ".local/state"]))
+        self.assertNotIn("board-launcher", (self.home / ".config/mimeapps.list").read_text())
+        self.assertIn("[Default Applications]", (self.home / ".config/mimeapps.list").read_text())
+        for text in ("Removed %s/.local/share/applications/board-launcher.desktop" % self.home, "The configuration file stays:", "Delete browsing data",
+                     "Removed the handler of x-scheme-handler/board-launcher from %s/.config/mimeapps.list" % self.home,
+                     "Removed the helper in %s/.local/share/board-launcher" % self.home, "Removed the state files of %s/.local/state/board-launcher" % self.home):
+            self.assertIn(text, done.stdout)
+        self.assertEqual((self.logs / "update-desktop-database").read_text().count("\n"), 2, "the cache is rebuilt after the install and after the removal")
+        again = self.run_("uninstall-linux.sh")
+        self.assertEqual((again.returncode, again.stderr), (0, ""))
+        self.assertIn("No launcher file", again.stdout)
+        self.assertIn("No helper in %s/.local/share/board-launcher" % self.home, again.stdout)
+        self.assertIn("No state files in %s/.local/state/board-launcher" % self.home, again.stdout)
+        self.assertNotIn("Removed", again.stdout, "a second run removes nothing and says so")
+
+    def test_the_uninstall_names_the_configuration_file_only_when_it_exists(self):
+        self.run_("install-linux.sh")
+        config = self.home / ".config/board-launcher/config.json"
+        self.assertTrue(config.exists())
+        done = self.run_("uninstall-linux.sh")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn("The configuration file stays: %s" % config, done.stdout)
+        self.assertTrue(config.exists())
+        # Without the file, the line is not printed. The note about the browser is.
+        config.unlink()
+        again = self.run_("uninstall-linux.sh")
+        self.assertEqual((again.returncode, again.stderr), (0, ""))
+        self.assertNotIn("configuration file", again.stdout)
+        self.assertIn("Delete browsing data", again.stdout)
+
+    def test_the_uninstall_keeps_a_handler_that_is_not_ours_and_each_other_line(self):
+        self.run_("install-linux.sh")
+        lists = self.home / ".config/mimeapps.list"
+        lists.write_text("[Default Applications]\nx-scheme-handler/board-launcher=other.desktop;\nx-scheme-handler/http=browser.desktop;\n"
+                         "[Added Associations]\nx-scheme-handler/board-launcher=board-launcher.desktop;other.desktop;\n")
+        before = lists.read_text()
+        done = self.run_("uninstall-linux.sh")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(lists.read_text(), before, "no line names the launcher file alone")
+        self.run_("install-linux.sh")
+        lists.write_text("[Default Applications]\nx-scheme-handler/http=browser.desktop;\nx-scheme-handler/board-launcher=board-launcher.desktop;\n"
+                         "x-scheme-handler/https=browser.desktop;\n")
+        lists.chmod(0o640)
+        done = self.run_("uninstall-linux.sh")
+        self.assertEqual(lists.read_text(), "[Default Applications]\nx-scheme-handler/http=browser.desktop;\nx-scheme-handler/https=browser.desktop;\n")
+        self.assertIn("Removed the handler of x-scheme-handler/board-launcher from %s" % lists, done.stdout)
+        self.assertEqual(lists.stat().st_mode & 0o777, 0o640, "the list keeps its mode")
+        self.assertEqual([p.name for p in lists.parent.iterdir() if p.name.startswith(".board-launcher.")], [], "no temporary file stays")
+
+    def test_the_uninstall_removes_the_only_line_of_a_list_and_leaves_an_empty_file(self):
+        self.run_("install-linux.sh")
+        lists = self.home / ".config/mimeapps.list"
+        lists.write_text("x-scheme-handler/board-launcher=board-launcher.desktop;\n")
+        done = self.run_("uninstall-linux.sh")
+        self.assertEqual((done.returncode, done.stderr, lists.read_text()), (0, "", ""))
+        self.assertIn("Removed the handler of", done.stdout)
+
+    def test_a_failed_rewrite_of_the_list_of_handlers_leaves_the_original_untouched(self):
+        grep = "/usr/bin/env PATH=/usr/bin:/bin grep"
+        failures = (("grep ends with an error", "grep", 'case " $* " in *" -v "*) exit 2 ;; esac\nexec %s "$@"' % grep),
+                    ("the rename fails", "mv", "exit 1"),
+                    ("chmod fails", "chmod", "exit 1"))
+        for name, program, body in failures:
+            with self.subTest(failure=name):
+                self.run_("install-linux.sh")
+                lists = self.home / ".config/mimeapps.list"
+                lists.write_text("[Default Applications]\nx-scheme-handler/http=browser.desktop;\nx-scheme-handler/board-launcher=board-launcher.desktop;\n")
+                before = lists.read_bytes()
+                self.make(program, body)
+                done = self.run_("uninstall-linux.sh")
+                (self.bin / program).unlink()
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(lists.read_bytes(), before, "the list is as it was")
+                self.assertIn("uninstall-linux: cannot rewrite %s, so it keeps its line" % lists, done.stderr)
+                self.assertNotIn("Removed the handler", done.stdout)
+                self.assertEqual([p.name for p in lists.parent.iterdir() if p.name.startswith(".board-launcher.")], [], "no temporary file stays")
+                self.run_("uninstall-linux.sh")
+                self.assertNotIn("board-launcher.desktop", lists.read_text(), "a later run, with the programs back, removes the line")
+
+    def test_an_interrupted_uninstall_removes_the_temporary_file_of_the_rewrite(self):
+        for signal_name in ("TERM", "INT"):
+            with self.subTest(signal=signal_name):
+                self.run_("install-linux.sh")
+                lists = self.home / ".config/mimeapps.list"
+                lists.write_text("[Default Applications]\nx-scheme-handler/http=browser.desktop;\nx-scheme-handler/board-launcher=board-launcher.desktop;\n")
+                before = lists.read_bytes()
+                # The stand-in of mv signals the script after the temporary file exists and before the rename.
+                self.make("mv", 'ls "$(dirname "$2")"/.board-launcher.* > "$FAKE_LOGS/temp-seen"\nkill -%s $PPID\nsleep 5' % signal_name)
+                done = self.run_("uninstall-linux.sh")
+                (self.bin / "mv").unlink()
+                self.assertTrue((self.logs / "temp-seen").read_text().strip(), "the temporary file existed when the signal came")
+                (self.logs / "temp-seen").unlink()
+                self.assertEqual(done.returncode, {"TERM": 143, "INT": 130}[signal_name], done.stdout + done.stderr)
+                self.assertEqual(lists.read_bytes(), before, "the list is as it was")
+                self.assertEqual([p.name for p in lists.parent.iterdir() if p.name.startswith(".board-launcher.")], [], "no temporary file stays")
+
+    def test_a_list_that_cannot_get_a_temporary_file_keeps_its_line_and_says_so(self):
+        self.run_("install-linux.sh")
+        self.make("mktemp", "exit 1")
+        lists = self.home / ".config/mimeapps.list"
+        before = lists.read_bytes()
+        done = self.run_("uninstall-linux.sh")
+        self.assertEqual((done.returncode, lists.read_bytes()), (0, before))
+        self.assertIn("so %s keeps its line for x-scheme-handler/board-launcher" % lists, done.stderr)
+
+    def test_the_uninstall_does_not_write_through_a_link_to_the_list_of_handlers(self):
+        self.run_("install-linux.sh")
+        real = self.root / "dotfiles-mimeapps.list"
+        real.write_text("[Default Applications]\nx-scheme-handler/board-launcher=board-launcher.desktop;\n")
+        (self.home / ".config/mimeapps.list").unlink()
+        (self.home / ".config/mimeapps.list").symlink_to(real)
+        done = self.run_("uninstall-linux.sh")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("board-launcher.desktop", real.read_text())
+        self.assertIn("%s/.config/mimeapps.list is a link, so its line for x-scheme-handler/board-launcher was not removed" % self.home, done.stdout)
+        self.assertNotIn("Removed the handler", done.stdout)
+        # A link to a list without our line gets no note.
+        real.write_text("[Default Applications]\nx-scheme-handler/http=browser.desktop;\n")
+        self.assertNotIn("is a link, so its line", self.run_("uninstall-linux.sh").stdout)
+
+    def test_the_uninstall_of_a_computer_without_the_install_is_quiet_and_changes_nothing(self):
+        done = self.run_("uninstall-linux.sh")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(self.tree(), [])
+        self.assertNotIn("Removed", done.stdout)
+
+    def test_the_find_function_takes_zenity_from_the_system_folder_first_and_absolute_paths_only(self):
+        text = Path(HELPER).with_name("install-linux.sh").read_text()
+        found = re.search(r"^find_zenity\(\) \{\n.*?^\}\n", text, re.M | re.S)
+        self.assertTrue(found)
+        function = found.group(0)
+        self.assertLess(function.index("/usr/bin/zenity"), function.index("command -v"), "the system folder comes first")
+        system = self.root / "system"
+        system.mkdir()
+        part = function.replace("/usr/bin/zenity", str(system) + "/zenity") + "find_zenity\n"
+        bash = shutil.which("bash")
+        for path, cwd, want in ((str(self.bin) + ":/usr/bin", str(self.root), str(self.bin / "zenity")), (".", str(self.bin), None), ("bin", str(self.root), None)):
+            with self.subTest(path=path):
+                done = subprocess.run([bash, "-c", part], capture_output=True, text=True, env={"PATH": path}, cwd=cwd, timeout=20)
+                self.assertEqual((done.returncode, done.stdout.strip()), (0, want) if want else (1, ""))
+        (system / "zenity").write_text("#!/bin/sh\n")
+        (system / "zenity").chmod(0o755)
+        done = subprocess.run([bash, "-c", part], capture_output=True, text=True, env={"PATH": str(self.bin)}, timeout=20)
+        self.assertEqual(done.stdout.strip(), str(system / "zenity"), "the system folder wins over PATH")
 
 
 if __name__ == "__main__":

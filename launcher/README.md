@@ -7,7 +7,7 @@ The key is a plain link with a URL scheme, `board-launcher://<action>/<name>`. A
 on your computer receives the URL. It looks up the action and the name in a configuration file that
 you own, and it refuses everything else. The browser needs no extension.
 
-The helper is for Windows with WSL and for macOS. A different system can show no confirm window.
+The helper is for Windows with WSL, for macOS and for a Linux desktop. A different system can show no confirm window.
 Every entry asks first, so such a system opens no entry, and `--check` says so.
 
 The board page writes these links from the `launch` field of a card. The rules for the agent are in
@@ -19,7 +19,10 @@ in this folder. You install the helper yourself. An agent never runs the install
 - Windows with WSL and Windows Terminal: supported. The install and uninstall scripts are not yet tested by an independent run.
 - macOS: the confirm window is an `osascript` dialog, and the entries `term`, `tmux`, `ssh` and `agent` open a tab in iTerm.
   An `ide` entry starts the program that `ide_command` names. The launcher is attached to no IDE of its own.
-- Plain Linux: no confirm window is possible, so no entry opens.
+- Plain Linux (a Linux desktop that is not WSL): the confirm window is a zenity dialog, and the install script registers the scheme with a
+  `.desktop` file and `xdg-mime`. There is no common command for a new tab, so the entries `term`, `tmux`, `ssh` and `agent` need the key
+  `terminal` with the words of your terminal program. See "Install on Linux". Without zenity or without a graphical session, no entry opens.
+  The scripts are not yet tested by an independent run on more than one desktop.
 
 Each artifact has its own frame address, so the "Always allow" choice of the browser for one board
 does not cover a different artifact. See "Chrome and the frame of a board".
@@ -93,8 +96,8 @@ the Windows profile. The helper reads the file only when each of these rules hol
 
 The helper resolves the symbolic links in the folder path first, and it checks the folders of the
 resolved path. It opens the file one time and takes the owner, the mode and the content from that
-one open file. The same rules apply to `install.json`, the file that the Windows install script
-saves beside the helper, including the rule about ACLs.
+one open file. The same rules apply to `install.json`, the file that the Windows and the Linux install script
+save beside the helper, including the rule about ACLs.
 
 The helper does not read the ACL of the folders above the folder of the file. The rules above
 already limit them to your own folders and to folders of root that no other user can write, and a
@@ -145,7 +148,7 @@ projects. A folder is an absolute path, or it starts with `~`.
 | `ide.<name>` | Runs `ide_command` with `path` as the last word. No terminal tab. The IDE starts detached, in a session of its own (`start_new_session`), not under a terminal and not under the helper or the macOS handler application: ending either does not end the IDE. `path` is absolute: `/…`, `~/…`, `C:\…` or `\\wsl.localhost\…`. |
 | `ide_command` | The words that start your IDE. Necessary for `ide`. |
 | `agents` | An object. Each key is an agent name, and each value is the list of words that start that agent: the program and its fixed options, for example `"copilot": ["copilot"]` or `"claude-opus": ["claude", "--model", "opus"]`. Default `{"claude": ["claude"]}`. A key of `agents` replaces the default, so list `claude` again if you use it. The helper does not read the aliases of your shell, so write the words of an alias here. |
-| `terminal` | `"windows-terminal"` (default in WSL), `"iterm"` (default on macOS), or `{"argv": [...]}` for a different terminal: the helper adds its own command after these words. |
+| `terminal` | `"windows-terminal"` (default in WSL), `"iterm"` (default on macOS), or `{"argv": [...]}` for a different terminal: the helper adds its own command after these words. Plain Linux has no default, so set `{"argv": [...]}` there (see "The terminal on Linux"). |
 | `wsl_distro` | The WSL distribution for the tab. Default: the one that the helper runs in. |
 | `wt_path` | The absolute path of `wt.exe`, if it is not on `PATH`. It starts with `/`, for example `/mnt/c/Tools/wt.exe`. A relative path is refused, because it would name a different file for each folder that the helper starts in. |
 
@@ -161,7 +164,7 @@ every tab entry (`term`, `tmux`, `ssh` and `agent`), so that setting is a comman
 ### What the confirm window shows
 
 The window names the entry and everything that the helper starts for it, for every kind: `term` (with its
-`argv`), `tmux`, `ssh`, `agent` and `ide`, on Windows and on macOS. For example, for an `agent` entry with
+`argv`), `tmux`, `ssh`, `agent` and `ide`, on Windows, on macOS and on Linux. For example, for an `agent` entry with
 the preset terminal:
 
 ```text
@@ -202,11 +205,11 @@ Open it?
   starts nothing when its own read of the configuration gives another hash. An `ide` entry has no approval hash: it
   needs none, because the same call reads the configuration once, shows the text and starts the program from the same words, with no second read.
 - **Window program.** The text reaches the window as data: on macOS it is the word after the fixed script in the
-  `osascript` call (`osascript -e <script> <text>`), and on Windows it goes through the environment to PowerShell. No
-  quoting rule of AppleScript or PowerShell applies to it.
+  `osascript` call (`osascript -e <script> <text>`), on Windows it goes through the environment to PowerShell, and on Linux it is the
+  word `--text=<text>` of the zenity call, with `--no-markup`. No quoting rule of AppleScript, PowerShell or Pango markup applies to it.
 - **Dry run.** `BOARD_LAUNCHER_DRY_RUN=1` puts the text of the window in the field `question` of its reply and shows no window.
   The reply also has the field `absent` when this computer lacks the program of the confirm window (`powershell.exe` on
-  Windows with WSL, `osascript` on macOS) or the terminal program of the entry (not for an `ide` entry). Each item reads
+  Windows with WSL, `osascript` on macOS, `zenity` on Linux) or the terminal program of the entry (not for an `ide` entry). Each item reads
   `confirm window: <program>` or `terminal: <program>`. The state stays `ok`, because a dry run starts nothing.
   One case ends before the field: with `"terminal": "windows-terminal"`, no `wt_path` and no `wt.exe` that the helper finds, the dry run
   builds the command, fails there, and replies with state `error` and the text "Windows Terminal (wt.exe) was not found", without
@@ -267,11 +270,19 @@ absent program: the confirm window needs powershell.exe, which was not found
 absent program: the terminal needs wt.exe, which was not found
 ```
 
-On a system that is not Windows with WSL and not macOS, it also prints one line, because every entry
+On Linux it names zenity in the same way, with the full path (`/usr/bin/zenity`, or the path that the install saved). With no `terminal` in the
+configuration and an entry other than `ide`, it prints one line that says which key to set:
+
+```text
+absent program: the confirm window needs /usr/bin/zenity, which was not found
+no terminal: the entries term, tmux, ssh and agent cannot open until the configuration sets "terminal" to {"argv": [...]}. The README has examples
+```
+
+On a system that is not Linux, Windows with WSL or macOS, it also prints one line, because every entry
 asks first and no confirm window can show there:
 
 ```text
-no confirm window: this system can show none, and every entry asks first, so no entry can open here. Use Windows with WSL or macOS.
+no confirm window: this system can show none, and every entry asks first, so no entry can open here. Use Linux, Windows with WSL or macOS.
 ```
 
 The error of a link on such a system says the same.
@@ -281,8 +292,8 @@ only your login shell finds can show as absent. For iTerm the check looks only f
 
 `board_launcher.py --report` prints one line about the installation and the last launch. Its fields
 `folders=` and `programs=` hold the same entries, for example `folders=missing(tmux/demo)` and
-`programs=absent(tmux/demo,ssh/lab-vm-01)`. Each field is `ok` when no entry has that problem. Both
-install scripts print the `--check` lines at the end.
+`programs=absent(tmux/demo,ssh/lab-vm-01)`. Each field is `ok` when no entry has that problem. Each
+install script prints the `--check` lines at the end.
 
 `board_launcher.py --test-link` prints one link for a name that the configuration has. A `term`
 entry comes first, and an entry that can open on this computer comes before an entry that cannot.
@@ -304,9 +315,11 @@ The helper reads these variables:
 | `HOME` | Your home folder: the default place of both folders, the value of `~` in an entry, and the last folder of the check of the configuration. |
 | `SHELL` | The shell that runs the command of a tab. See the rule above. |
 | `PATH` | Where the helper finds the terminal program and the program of an entry. The program that shows the question window never comes from `PATH`. |
+| `DISPLAY`, `WAYLAND_DISPLAY` | On Linux, the helper shows its windows only when one of them is set and not empty. Without one, it cannot ask, and no entry opens. |
 | `BOARD_LAUNCHER_DRY_RUN` | The value `1` makes a dry run: the helper prints the command and starts nothing. |
 | `WSL_DISTRO_NAME` | On Windows, the distribution for the tab when the configuration has no `wsl_distro`. |
 | `WSLENV` | On Windows, the helper adds one name to it for the program that shows a window. |
+| `ZENITY_OK`, `DIALOG_OK` and the same names for `CANCEL`, `ESC`, `EXTRA`, `ERROR` and `TIMEOUT` | zenity reads its exit statuses from these. The helper removes them from the environment of zenity. |
 
 The order for the configuration path is `BOARD_LAUNCHER_CONFIG`, then
 `$XDG_CONFIG_HOME/board-launcher/config.json`, then `~/.config/board-launcher/config.json`. A
@@ -328,7 +341,7 @@ away from the real folders.
 The state folder holds the log and the marks of the limits. The helper creates it with mode `700`.
 It refuses a state folder that is a symbolic link or that belongs to a different user, and it
 opens nothing then. A state folder of yours with a wider mode stays in use: the helper sets mode
-`700` on it at the next launch and writes one log line about the change. Both install scripts set
+`700` on it at the next launch and writes one log line about the change. Each install script sets
 mode `700` on the state folder too.
 
 ### Move from claude to agent
@@ -391,7 +404,7 @@ The install script copies the helper to `~/.local/share/board-launcher/` and sav
 helper. The install script takes `reg.exe`, `wsl.exe`, `conhost.exe`, `cmd.exe` and `powershell.exe` from
 `C:\Windows\System32` first, and a program from `PATH` only as an absolute path. The helper uses a saved path
 only when it is absolute. When no path was saved, the question window uses
-`/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe` on Windows and `/usr/bin/osascript` on macOS. If you have no
+`/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe` on Windows, `/usr/bin/osascript` on macOS and `/usr/bin/zenity` on Linux. If you have no
 configuration file, it creates one from `helper/config.example.json`. Install again after the
 helper changes.
 
@@ -460,6 +473,108 @@ With this form, a Mac opens the IDE on the project folder and shows no macOS pro
 With the IDE program itself in `ide_command`, a Mac can ask to let Board Launcher access the
 Downloads folder. The cause is not known.
 
+## Install on Linux
+
+You need a Linux desktop with these programs: zenity for the confirm window, `xdg-mime` from the package `xdg-utils` for the
+registration, and `/usr/bin/python3` (Python 3.8 or later). Install zenity with `sudo apt install zenity` (Debian, Ubuntu) or
+`sudo dnf install zenity` (Fedora). The install script and the uninstall script refuse WSL (use the Windows section) and macOS.
+
+Run these commands in the folder `launcher/`. Start each script with `bash`, so that the file needs no executable bit.
+
+1. See what the script changes: `bash helper/install-linux.sh --dry-run`.
+2. Install: `bash helper/install-linux.sh`.
+3. Set the terminal for tab entries in `~/.config/board-launcher/config.json` (see "The terminal on Linux" below). Entries of the kind `ide` need no terminal.
+4. Check it: `python3 -I ~/.local/share/board-launcher/board_launcher.py --check`.
+5. Test without a browser. The script opens no link, because a link can start a command of your configuration. It prints the command,
+   for example `xdg-open "board-launcher://term/home"`. The helper asks first, as it does for every entry. Click OK within 30 seconds.
+   `board_launcher.py --test-link` prints the link again.
+6. Click a launch key. The browser asks before it opens the helper.
+
+The script changes these places, and nothing else:
+
+- `~/.local/share/board-launcher/board_launcher.py`, the copy of the helper, and `install.json` beside it. The file `install.json`
+  holds the full path of zenity. The state folder `~/.local/state/board-launcher` gets mode `700`.
+- `~/.local/share/applications/board-launcher.desktop`, the launcher file. It has `Type=Application`, `NoDisplay=true`,
+  `Terminal=false`, `MimeType=x-scheme-handler/board-launcher;` and one `Exec` line:
+  `/usr/bin/python3 -I <home>/.local/share/board-launcher/board_launcher.py %u`. No word in that line has a quote or an escape,
+  because `xdg-open` without a desktop environment (xdg-utils 1.2.1, generic mode) reads quotes as part of the word. So the script
+  refuses a home folder with a space, a quote, a backslash, `$`, `%`, a backtick or another character that the Desktop Entry
+  specification reserves, and says so before it changes anything. Only letters, digits and `_ . / + @ -` are accepted. A colon is
+  refused too, because xdg-utils splits its lists of folders on it.
+  `%u` is the URL, one word.
+- The handler: `xdg-mime default board-launcher.desktop x-scheme-handler/board-launcher`, and `update-desktop-database` for the folder
+  `~/.local/share/applications` when that program is present. The script ends with an error when `xdg-mime query default` does not
+  name `board-launcher.desktop` afterwards, for example because another program holds the scheme.
+- `~/.config/board-launcher/config.json`, from `helper/config.example.json`, only when you have none.
+
+Like the other install scripts, this one ignores `BOARD_LAUNCHER_CONFIG`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` for its own paths,
+and it ignores `XDG_DATA_HOME`, and it says so when one of them is set. The last line it prints is `installed helper version N`.
+
+The install script takes zenity from `/usr/bin/zenity` first. A zenity from `PATH` counts only as an absolute path. The helper never
+looks for zenity on `PATH`: it uses the path that the install saved, else `/usr/bin/zenity`.
+
+`bash helper/uninstall-linux.sh` removes the launcher file, the copied helper, `install.json`, the log and the other state files. It
+removes the line `x-scheme-handler/board-launcher=board-launcher.desktop;` from `~/.config/mimeapps.list` (and from the same file in
+`XDG_CONFIG_HOME`, when set, and in `~/.local/share/applications`) only when the line names the launcher file and nothing else. A line
+for another program stays. It rewrites the list in a temporary file in the same folder and then renames it over the original, so a
+failed write leaves the list as it was. A list that is a symbolic link is not changed, and the script says so when the link holds
+the line. The script names each item that it really removed, and says "No ..." for an item that was not there. It keeps your
+configuration file. The browser keeps its "Always allow" choice: see the Windows section for Chrome.
+In Firefox the choice is in Settings, General, Applications.
+
+### The terminal on Linux
+
+Linux has no command that opens a new tab in every terminal. So the helper has no default terminal on Linux, and the tab entries (`term`,
+`tmux`, `ssh` and `agent`) need the key `terminal` with the words of your terminal program. The helper puts its own call after those words,
+and the confirm window lists them. Without `terminal`, such an entry does not open: the link shows a message that names the key, and
+`--check` prints a line that starts with `no terminal:`.
+
+```json
+"terminal": { "argv": ["xfce4-terminal", "--tab", "-x"] }
+```
+
+```json
+"terminal": { "argv": ["gnome-terminal", "--tab", "--"] }
+```
+
+`xfce4-terminal -x` and `gnome-terminal --` run the rest of the command line inside the new tab. Use the options of your own terminal in the
+same way: the last word must make the terminal run what follows as a command.
+
+### What the window is on Linux
+
+The confirm window is a zenity question with the same text as on the other systems. Its buttons are Cancel and OK, and Cancel is the default
+button, so Enter and Space refuse. It closes after the same wait as the other windows (30 seconds, up to 120 for a long text) and then opens
+nothing. The helper reads the exit status of zenity: 0 is OK, 5 is the end of the wait, and each other status is Cancel, for example a click on
+Cancel, the Escape key, a closed window or an error of zenity. A message window (the reason for a failure) is a zenity warning with one OK
+button that closes after 15 seconds.
+
+The helper starts zenity with these words (the path is the saved one, or `/usr/bin/zenity`), with the text as one word:
+
+```text
+zenity --question --no-markup --title=Board Launcher --text=<text> --ok-label=OK --cancel-label=Cancel --default-cancel --timeout=<seconds>
+```
+
+`--no-markup` is necessary. zenity reads the text of a message window as Pango markup, and it also unescapes the text: it runs `g_strcompress`,
+which turns `\\` into `\` and drops the backslash of `\u202e`. The window text has JSON quotes with backslashes and may have characters
+such as `&`, `<` and `>`, so without `--no-markup` the window could show other words than the entry runs. In the source of zenity
+(`src/msg.c`, versions 3.28 to 4.2.2), a message window with `--no-markup` sets the text with `gtk_label_set_text` and no unescaping, and a
+window without it sets `g_strcompress (text)` with `gtk_label_set_markup`. The text is one word `--text=<text>`, so it never reads as an
+option, and it does not come through the input of zenity.
+
+zenity takes its exit statuses from the environment (`ZENITY_OK`, `ZENITY_CANCEL`, `ZENITY_ESC`, `ZENITY_EXTRA`, `ZENITY_ERROR`,
+`ZENITY_TIMEOUT` and the same names with `DIALOG_`), so `ZENITY_TIMEOUT=0` would turn the end of the wait into a yes. The helper starts
+zenity without these variables.
+
+The window needs a graphical session: `DISPLAY` or `WAYLAND_DISPLAY` must be set in the environment of the helper. A desktop sets them
+for the programs that it starts. Without zenity or without a session, the helper cannot ask, and the entry does not open: the reply is
+"could not ask for confirmation". `board_launcher.py --check` prints a note when neither variable is set in your shell. The link of a
+desktop has the environment of the desktop, so the note can be harmless, but over ssh no entry can open.
+
+A word of more than 80 characters, that is a run with no space and no tab, gets a line break after at most 80 characters, so that
+a very long word cannot make the window wider than the screen. A run of more than 80 spaces is broken the same way. The rest of the
+text is left to the word wrap of zenity. A break never falls inside an escape such as `\u202e` or `\"`: it moves back to before the
+escape. The limit of 1000 characters counts the command before the breaks.
+
 ## Security
 
 The list in your configuration limits what opens. It does not limit who asks.
@@ -481,7 +596,7 @@ nothing and writes the error to the log.
 The answer time depends on the length of the text in the window: it is 30 seconds for a text of up to 400 characters, and 10
 seconds more for each further 100 characters that the text has started, at most 120 seconds. A short entry keeps
 30 seconds. A text at the limit of the window (see "Length" above) waits about 100 seconds. One function computes the
-time, and the Windows window and the macOS window use it. The end of the wait counts as Cancel.
+time, and the Windows window, the macOS window and the Linux window use it. The end of the wait counts as Cancel.
 
 A `tmux` entry attaches to a session that already runs, and a plain `term` entry opens a login
 shell, so both ask, like every other entry. The helper does not accept the key `confirm` in any entry.
@@ -612,7 +727,9 @@ entry.
   cannot stop it. The link carries no secret and no command, but that program learns the action
   and the entry name of each link. On Windows the scheme is the key
   `HKEY_CURRENT_USER\Software\Classes\board-launcher`, and any program that runs as you can write
-  it. On macOS any application bundle can declare the scheme in its `Info.plist`.
+  it. On macOS any application bundle can declare the scheme in its `Info.plist`. On Linux any `.desktop` file can name
+  `x-scheme-handler/board-launcher` in `MimeType`, and any program that runs as you can write the file `~/.config/mimeapps.list`
+  that holds your choice. `xdg-mime query default x-scheme-handler/board-launcher` names the handler.
 - The macOS application is signed ad hoc (`codesign --sign -`): the signature has no publisher
   identity and no certificate chain. It makes the bundle a valid code object that the system opens,
   and it proves nothing about who built it. The system has no publisher to compare, so it cannot
@@ -685,6 +802,16 @@ entry.
 - Chrome asks on each click and shows no "Always allow" tick box: Chrome usually offers the choice
   on a board page, and a question on each click is also normal on some setups. Chrome offers the
   tick box only for some page origins.
+- Linux, a click opens nothing and the helper shows no window: the helper is not registered. `xdg-mime query default x-scheme-handler/board-launcher`
+  must print `board-launcher.desktop`. If it prints another name, another program holds the scheme: run `xdg-mime default board-launcher.desktop
+  x-scheme-handler/board-launcher`, or run the install script again.
+- Linux, the log says "could not ask for confirmation": the helper found no zenity or no graphical session. `board_launcher.py --check` names the
+  absent zenity. Install zenity (`sudo apt install zenity` or `sudo dnf install zenity`) and run the install script again, so that it saves the path. A helper
+  that a script, a cron job or an ssh session starts has no `DISPLAY` or `WAYLAND_DISPLAY`, and it cannot ask.
+- Linux, the window says "Could not open ..." with "terminal is missing": set the key `terminal` (see "The terminal on Linux"). The tab entries
+  need it, and the `ide` entries do not.
+- Linux, zenity shows no window or ends at once with another status: an old zenity that does not know one of the options of the question
+  window (`--no-markup`, `--default-cancel`) ends with an error, and the helper reads that as Cancel. Update zenity.
 - Chrome asks again after you ticked "Always allow": a different board is a different artifact
   with its own address, so Chrome asks one time for each board. The address does not
   change with a new version of the same board, so no new question comes then.
@@ -740,7 +867,7 @@ Sources:
 
 ### The scheme of the helper
 
-Each row needs an entry in your configuration. The helper has code for each row on both systems.
+Each row needs an entry in your configuration. The helper has code for each row on each system. On Linux, the four tab rows need a `terminal` in the configuration.
 
 | Opens | URL |
 |---|---|
@@ -754,8 +881,9 @@ Each row needs an entry in your configuration. The helper has code for each row 
 
 - No result on the page, and no detection of the helper.
 - The helper needs Python 3.8 or later: in the WSL distribution on Windows, `/usr/bin/python3` on
-  macOS. On macOS that program is a stub until the Command Line Tools are installed, so the
+  macOS and on Linux. On macOS that program is a stub until the Command Line Tools are installed, so the
   install script stops without them.
+- On Linux the helper opens a tab through the `terminal` words of your configuration. The new tab goes where your terminal puts it.
 - The tab opens in the Windows Terminal window that you used last.
 
 ## The other route: a browser extension
@@ -778,9 +906,9 @@ An extension is the route to take when you need the result on the page.
 
 ## After a plugin update
 
-The installed copy of the helper does not change when the plugin changes. The helper has its own version, which is not the plugin version. It rises only when a file in `helper/` changes. Helper version that this plugin ships: 1.
+The installed copy of the helper does not change when the plugin changes. The helper has its own version, which is not the plugin version. It rises only when a file in `helper/` changes. Helper version that this plugin ships: 2.
 
-Run these in the folder `launcher/` of the plugin: the clone of this repository, or the plugin folder that Claude Code keeps (see "Install the launcher helper" in the main README for how to find it). The installed copy is `~/.local/share/board-launcher/board_launcher.py` on Windows with WSL (the folder follows `XDG_DATA_HOME` when it is set: `"${XDG_DATA_HOME:-$HOME/.local/share}/board-launcher/board_launcher.py"`) and `~/Library/Application Support/board-launcher/board_launcher.py` on macOS. Quote the path: the macOS path has a space.
+Run these in the folder `launcher/` of the plugin: the clone of this repository, or the plugin folder that Claude Code keeps (see "Install the launcher helper" in the main README for how to find it). The installed copy is `~/.local/share/board-launcher/board_launcher.py` on Windows with WSL (the folder follows `XDG_DATA_HOME` when it is set: `"${XDG_DATA_HOME:-$HOME/.local/share}/board-launcher/board_launcher.py"`), `~/Library/Application Support/board-launcher/board_launcher.py` on macOS and `~/.local/share/board-launcher/board_launcher.py` on Linux. Quote the path: the macOS path has a space.
 
 1. Compare. Windows with WSL:
 
@@ -794,7 +922,13 @@ Run these in the folder `launcher/` of the plugin: the clone of this repository,
    python3 -I "$HOME/Library/Application Support/board-launcher/board_launcher.py" --compare helper/board_launcher.py
    ```
 
-2. `helper is current` means that you do nothing. `helper is older than the plugin ships` means: run the install script again (status 1), `bash helper/install-windows.sh` or `bash helper/install-macos.sh`. Your configuration stays. The install script prints `installed helper version N` as its last line.
+   Linux:
+
+   ```
+   python3 -I "$HOME/.local/share/board-launcher/board_launcher.py" --compare helper/board_launcher.py
+   ```
+
+2. `helper is current` means that you do nothing. `helper is older than the plugin ships` means: run the install script again (status 1), `bash helper/install-windows.sh`, `bash helper/install-macos.sh` or `bash helper/install-linux.sh`. Your configuration stays. The install script prints `installed helper version N` as its last line.
 3. `--version` prints the installed version, and `--report` has the field `helper=`. A helper installed before the helper had a version knows neither option. For `--version` or `--compare` it prints `{"state": "refused", "text": "bad url"}` and ends with status 2, and its `--report` has no `helper=` field. This means: run the install script again (the commands in step 2).
 
 ## Tests
@@ -815,3 +949,14 @@ process with the start replaced. Each test sets `HOME`, `XDG_STATE_HOME` and
 The tests cover valid URLs,
 names that are not listed, malformed and hostile URLs, shell characters, long input, option-like
 arguments, bad configuration files, missing folders, absent programs, the refusal of the key `confirm` and the question for every kind of entry.
+
+The tests of the Linux window (`LinuxWindowTest`) put a stand-in program in the place of zenity. The stand-in writes each word of its command
+line, its environment and its input to files, and it ends with a status that the test chooses, so no window shows. They check that the text
+reaches zenity in one `--text=` word with `--no-markup` for texts with backslashes, quotes, `&`, `<`, `>`, line breaks and U+202E, that only the
+status 0 is a yes and only the status 5 is the end of the wait, that no zenity on `PATH` answers, that a session without `DISPLAY` and
+`WAYLAND_DISPLAY` gets no question, that the variables `ZENITY_*` and `DIALOG_*` do not reach zenity, and that a log that cannot be written stops
+the launch before the question. The tests of the Linux scripts (`LinuxInstallTest`) run `install-linux.sh` and `uninstall-linux.sh` in a home folder
+of the test, with stand-ins for `uname`, `xdg-mime`, `update-desktop-database` and zenity on `PATH`. The stand-in `uname` lets the scripts run on
+WSL and on macOS too. The tests read the `Exec` line back with the rules of the Desktop Entry specification, and they check that the install refuses a home
+folder with a space, a quote, a dollar sign, a backslash or a percent sign. The uninstall tests cover the refusal on WSL and macOS, a
+failed rewrite of `mimeapps.list` and a list that is a link. The tests use `/usr/bin/python3`, and they are skipped where that program is absent.

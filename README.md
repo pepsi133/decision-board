@@ -135,8 +135,8 @@ The other files serve the repository, not the board:
 ## Install the launcher helper
 
 Launch keys need a helper program on your computer. The helper is optional. It is built for
-Windows with WSL and for macOS. The macOS part is not yet tested by an independent run. A board
-without it works unchanged.
+Windows with WSL, for macOS and for a Linux desktop (the confirm window is a zenity dialog). The
+macOS and Linux parts are not yet tested by an independent run. A board without it works unchanged.
 
 You run the installer yourself. The agent never runs it. The installer registers a URL scheme for
 your user account, and that is your decision.
@@ -158,6 +158,8 @@ bash helper/install-windows.sh --dry-run    # Windows, inside WSL: print the cha
 bash helper/install-windows.sh              # Windows, inside WSL: install
 bash helper/install-macos.sh --dry-run      # macOS: print the paths
 bash helper/install-macos.sh                # macOS: install
+bash helper/install-linux.sh --dry-run      # Linux desktop: print the paths
+bash helper/install-linux.sh                # Linux desktop: install
 ```
 
 The install script copies the helper out of the plugin folder to a folder of your user account.
@@ -171,8 +173,10 @@ A helper without a version prints `{"state": "refused", "text": "bad url"}` with
 ```
 python3 -I "$HOME/Library/Application Support/board-launcher/board_launcher.py" --compare helper/board_launcher.py   # macOS
 python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/board-launcher/board_launcher.py" --compare helper/board_launcher.py   # Windows, inside WSL
+python3 -I "$HOME/.local/share/board-launcher/board_launcher.py" --compare helper/board_launcher.py   # Linux desktop
 bash helper/install-macos.sh      # macOS
 bash helper/install-windows.sh    # Windows, inside WSL
+bash helper/install-linux.sh      # Linux desktop
 ```
 
 On Windows with WSL the install path follows `XDG_DATA_HOME` when it is set.
@@ -208,8 +212,9 @@ python3 -m unittest discover -s launcher/tests -p '*_test.py'
 ```
 
 The confirm window shows the full command of the entry with each word quoted and escaped, and the tests check that it matches what runs
-(`QuestionTextTest`). The helper opens no entry on a system that can show no confirm window, which is any system except WSL and macOS. The
-tests that start the helper as a program load it with a window, so they give the same result on WSL, on plain Linux and on macOS.
+(`QuestionTextTest`). The helper opens no entry on a system that can show no confirm window, which is any system except Linux, WSL and macOS. The
+tests that start the helper as a program give the same result on WSL, on plain Linux and on macOS. The confirm window of plain Linux is zenity,
+and the tests put a stand-in program in its place.
 
 - `tests/*-test.js` run the part of the page between "pure: start" and "pure: end" in a Node sandbox, through `tests/_page.js`. Each file covers one part of the page logic: the schema, the config, tabs and groups, due dates, card states and moves, quick controls, the batch that Send writes, the time stamps and the text formatter. `render-test.js` runs the links, tags and age line of a card, the reference sanitizer and the places that write HTML against a small DOM stub. `cuts-test.js` checks that features the board does not have stay out of the page and the script. `skill-text-test.js` checks the text of the skills and their references. A few tests take another page file as their first argument.
 - `tests/board-test.mjs` runs every command of the script against the fixture state and dump in `tests/fixtures/`, and applies the printed writes to a stand-in database (`tests/fakedb.mjs`) that refuses a write pinned to the wrong version as the real one does. It also reads the saved result of a database tool call as a dump file, with hostile text inside the documents.
