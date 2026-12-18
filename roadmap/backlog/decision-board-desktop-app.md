@@ -8,7 +8,7 @@ created: 2026-12-11
 
 ## Status
 
-Experiment only. The present launcher (`launcher/`) stays the supported way to start a session from a card.
+Experiment only. The launcher (`launcher/`) stays the supported way to start a session from a card.
 
 ## Problem
 
@@ -28,4 +28,4 @@ published version of the artifact loads.
 ## Open questions
 
 - Whether the desktop app can hold the same guardrails without a config file that the operator owns.
-- Which platforms the desktop app supports, because the launcher covers Windows with WSL and macOS.
+- Which platforms the desktop app supports, compared with the platforms of the launcher.

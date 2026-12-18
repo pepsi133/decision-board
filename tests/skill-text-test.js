@@ -247,7 +247,7 @@ ok("free text in a command goes in single quotes, and no skill text uses stdin o
 });
 ok("watch.md: the default is off, a poll names its interval and run time, a run over 24 hours needs --long, Send posts no comment, the comment modes are refused, no tool call above the platform notes", () => {
   const md = read(REF, "watch.md"), modes = section(md, "## Modes");
-  for (const s of ["The default is `off`", "no default interval and no default run time", "node S watch --long", "only on a clear request of the operator", "Send saves the batch and posts no comment", "the comment wake was removed, so set `poll` or `off`"]) assert.ok(modes.includes(X(s)), s);
+  for (const s of ["The default is `off`", "no default interval and no default run time", "node S watch --long", "only on a clear request of the operator", "Send saves the batch and posts no comment", "the board has no comment wake, so set `poll` or `off`"]) assert.ok(modes.includes(X(s)), s);
   assert.ok(!/^- `(comment|both)`/m.test(modes), "no comment mode is listed");
   assert.ok(!/\bbell\b|Wake button|wake comment/i.test(md.slice(0, md.indexOf("## Platform execution notes"))), "no bell or wake comment text");
   const notes = section(md, "## Platform execution notes"), above = md.slice(0, md.indexOf("## Platform execution notes"));
@@ -263,6 +263,6 @@ ok("watch.md: the default is off, a poll names its interval and run time, a run 
   assert.ok(skill.length < 8000, "SKILL.md stays under 8000 characters");
   assert.ok(skill.includes("tell the operator to run the launcher install script again when the helper is older") && read(REF, "launch.md").includes("`--compare <the plugin's helper file>`"), "the helper version is named in SKILL.md and launch.md");
   const rm = read(ROOT, "README.md");
-  assert.ok(rm.includes("Upgrading: a page published before 1.10 still posts the wake comment") && rm.includes("`--none` is the agent's statement"), "README: upgrade note, --none limit");
+  assert.ok(rm.includes("`--none` is the agent's statement"), "README: --none limit");
   assert.ok(read(ROOT, "README.md").includes("### Ack ledger") && read(ROOT, "README.md").includes("### Empty reads"));
 });

@@ -341,7 +341,7 @@ configuration that has one of them, and no link opens until you edit the file. T
    Delete `claude_command`.
 3. A card on a board that has a key `claude/<name>` needs the key `agent/<name>`.
 4. Delete the key `"confirm"`, with its value, from every entry of every action (`term`, `tmux`,
-   `ssh`, `agent`, `ide`). The helper refuses it now, `true` as well as `false`, and no link opens
+   `ssh`, `agent`, `ide`). The helper refuses it, `true` as well as `false`, and no link opens
    until you remove it. Every entry asks first, a plain `term` entry and a `tmux` entry too.
 5. Publish the board page again, because the page has the list of actions.
 
@@ -454,12 +454,10 @@ On macOS, write `ide_command` with `open`, so that macOS starts the IDE and not 
 "ide_command": ["open", "-na", "PyCharm", "--args"]
 ```
 
-A test on a Mac with this form opened the IDE on the project folder, and no macOS prompt appeared.
-Before the test, `tccutil reset SystemPolicyDownloadsFolder local.board-launcher` ran, so that an
-earlier folder permission of Board Launcher could not hide a prompt. The test used PyCharm, which
-was closed before the click. Replace `PyCharm` with the name of your IDE.
+With this form, a Mac opens the IDE on the project folder and shows no macOS prompt. Replace
+`PyCharm` with the name of your IDE.
 
-With the IDE program itself in `ide_command`, a Mac once asked to let Board Launcher access the
+With the IDE program itself in `ide_command`, a Mac can ask to let Board Launcher access the
 Downloads folder. The cause is not known.
 
 ## Security

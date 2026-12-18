@@ -39,8 +39,8 @@ version. Never write a reply yourself: `[]` is no reply.
 
 ## Links that the page drops
 
-The page keeps a link in a `reference` guide only for a `#` target or a host of `link_hosts`. A guide posted before that rule can
-hold links that the page now drops. `rm -rf .board/dump`, dump `guides` (`P2`), then `node S check --dump .board/dump --dumped`.
+The page keeps a link in a `reference` guide only for a `#` target or a host of `link_hosts`. A guide can hold links that the
+page drops. `rm -rf .board/dump`, dump `guides` (`P2`), then `node S check --dump .board/dump --dumped`.
 It prints `note: guide <id>: section <id>: link ...` for each such link, then `guides: N in the dump, M dropped links`. Post
 the guide again with a link that the page keeps.
 

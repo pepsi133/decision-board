@@ -20,6 +20,7 @@ skills/decision-board/       the main skill: SKILL.md, the page, the script, the
 skills/board-refresh/        the second skill: cards from outside sources
 launcher/                    the optional helper program behind launch keys, with its tests
 docs/                        how the parts fit together
+hooks/                       the opt-in hook that saves database reads as dump files
 tests/                       node tests of the page logic and the scripts
 scripts/validate-plugin.py   the structure check of the manifest, the marketplace file, the skills and the roadmap files
 roadmap/backlog/             ideas that are not built

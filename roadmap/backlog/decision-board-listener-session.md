@@ -25,7 +25,7 @@ Send only from a poll watcher, which costs a query on every poll, or when the op
 
 ## Open questions
 
-- What the trigger is, now that the page posts no comment.
+- What the trigger is, because the page posts no comment.
 - How the bell reaches the working session on each terminal, and how to stop it typing into a pane that
   the operator is using.
 - Who restarts the listener when it stops.

@@ -20,7 +20,7 @@ Refreshed texts and Send, then the line under Send. Under the app bar it measure
 Blocked on you) and the rows of filter chips and tabs come next, so the first card starts at about 70 %
 of the screen height. A long card or a guide is hard to read in the strip that is left.
 
-The page has no compact mode today. The only media queries are the dark colour scheme, a side column
+The page has no compact mode. The only media queries are the dark colour scheme, a side column
 from 1280px wide, `pointer: coarse` (44px touch targets, which make the header taller on a phone) and
 reduced motion. No code reacts to scrolling to change the header. The page does measure the header
 height at run time to place scroll targets below it.

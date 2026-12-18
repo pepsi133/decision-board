@@ -23,4 +23,4 @@ each see the other's work as a notice, and a restored state shows the same notic
 ## Open questions
 
 - Whether the handling session or device should be named in the entry.
-- How an old board without the document behaves: the present per-clone rule can stay as the fallback.
+- How a board without the document behaves: the per-clone rule can stay as the fallback.

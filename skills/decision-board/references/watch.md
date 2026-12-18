@@ -7,7 +7,7 @@
 - `off`: nothing runs. The line under Send tells the operator to tell the agent in chat to read the board.
 - `poll`: a background watcher polls for batches. `wake.poll_seconds` (60 to 86400) and `wake.poll_limit` (1 to 1000) are both required: there is no default interval and no default run time, and `check` and `watch` refuse the config without them. The run time is their product. A product over 24 hours is refused unless `node S watch --long` is run, and that only on a clear request of the operator. Polling costs one query of the batches that wait per poll.
 
-A config that names `poll` without both values stops working until it names them. A config that names `comment` or `both` is refused by `check` and `watch`: the comment wake was removed, so set `poll` or `off`. A board that never named a mode is `off`.
+A config that names `poll` without both values stops working until it names them. A config that names `comment` or `both` is refused by `check` and `watch`: the board has no comment wake, so set `poll` or `off`. A board that never named a mode is `off`.
 
 ## Batches handled elsewhere
 

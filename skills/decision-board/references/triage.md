@@ -3,9 +3,6 @@
 A triage board answers one question for the operator: what needs me now. Read this file when you post
 cards to a board that the operator opens again and again, such as a board of open work items.
 
-A published page from a template without these features shows none of them. To republish it, read
-`references/build.md`, "Change the page".
-
 ## Needs you and info
 
 The header of the board shows one count, "Needs you". It counts the cards that are open or changed, that
@@ -55,9 +52,6 @@ first failure and the reason. The cards of the source stay as they are.
 - `node S failed` with no argument lists the marked sources and writes nothing.
 - `check` prints the same line for every marked source, with the time of its first failure. `read`
   prints one line with the number of marked sources. Fetch a marked source again on the next refresh.
-- Every session that writes one board must use the same plugin version. A script that does not know
-  failed marks writes the cards without them, and the bar hides until a script that does writes them
-  again.
 - `sync --source` and `failed` take the same names: 1 to 40 of `a-z 0-9 _ - . ~ @ +`.
   Both refuse the reserved names `__proto__`, `constructor` and `prototype`.
 
@@ -125,8 +119,6 @@ events: stamp 3f9a1c2b7d10 covers every line above. After you handled them: node
 - The state keeps the last 10 syncs with events for each source. An older one merges into the oldest
   kept entry, and no id is lost. The line of that entry then ends with
   `, with 3 earlier syncs merged into it`, and the entry can name one id under two kinds.
-- A state with one object for each source reads as one entry with no time. Its line reads
-  `events: <source> sync at a time that is not recorded`.
 
 ## A card kept as a note
 

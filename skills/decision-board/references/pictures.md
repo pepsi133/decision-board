@@ -17,11 +17,11 @@ dropped on read. The page refuses, in words, a fourth picture, a file that is no
 picture that stays over 1 MiB after the shrink.
 
 A picture counts as unsent content: an answer with only pictures is an answer, and a note with only pictures is a note. A picture on a card is
-saved with the answer at once. A picture in the note box waits in the page, in no document, and counts in Unsent; Add note writes one note with the
+saved with the answer at once. A picture in the note box waits in the page, in no document, under the line "Not added yet. Press Add note, or Send adds it.", and counts in Unsent; Add note writes one note with the
 typed text and the waiting pictures, and Send writes that note first when pictures wait. A note is written once and never changes afterwards, apart
-from its sent mark. An upload that takes over 60 seconds is dropped with a message, and nothing waits for an upload: not Add note, not Send.
-Removing a picture from an answer after Send makes the answer unsent again.
-A page published without the `assets` capability works as before and shows no picture control, with no error.
+from its sent mark. An upload that takes over 60 seconds is dropped with a message, and nothing waits for an upload: not Add note, not Send. A picture that still uploads stays in the note box for the next note.
+Removing a picture from an answer after Send makes the answer unsent again, and it goes out again with fewer pictures. A note write that never ends keeps its pictures as "Saving" until the page is reloaded, and a reload loses them.
+A page published without the `assets` capability shows no picture control and raises no error. The platform may need a minute to load the capability, or may not give it to a viewer who cannot upload. Until then the page says that pictures are not available here yet or for you.
 
 ## What you do
 

@@ -8,7 +8,7 @@ created: 2026-11-13
 
 ## Status
 
-Parked. Today the agent picks the operator's own tool for a source and closes the item.
+Parked. The agent picks the operator's own tool for a source and closes the item.
 
 ## Problem
 
@@ -21,7 +21,7 @@ again on every close, which costs tokens and can go wrong on a small model.
 - A config key in the user file, one entry per source, with the exact command and a
   placeholder for the item key, for example `"close_with": {"tracker": "<cli> close {key}"}`.
 - When a source has an entry, the agent runs exactly that command and nothing else. When a
-  source has none, the present behaviour stays.
+  source has none, the agent picks the tool itself.
 - `read` prints the finished command on the close line, so the agent composes nothing.
 
 ## Open questions
