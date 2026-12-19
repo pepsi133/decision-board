@@ -112,6 +112,7 @@ button.link { border: 0; background: none; padding: 2px 4px; min-height: 0; colo
 .tab[aria-selected="true"] .n { color: var(--accent-fg); }
 .tab.g { border-style: dashed; max-width: 100%; }
 .tab.g .tl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hdet, .filtbtn { display: none; }
 
 main.in { padding-bottom: 48px; }
 .groups { display: grid; gap: 16px; min-width: 0; }
@@ -245,12 +246,72 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
 .agentnow.stale { opacity: .6; }
 .agentnow .age { color: var(--muted); font-size: 13px; }
 .result { font-size: 13px; border-left: 3px solid var(--line); padding-left: 8px; }
+/* A narrow screen (a phone, or a phone turned sideways): a compact header of two rows that slides away on a scroll down and
+   comes back on any scroll up (class "hide", set by the page code), and the rows of tabs folded behind one Filters button.
+   The media query is the same text as NARROW in the script. The header stays sticky and keeps its box, so hiding it moves
+   no content. */
+@media (max-width: 700px), (max-height: 520px) and (pointer: coarse) {
+  header.bar .in { padding-block: 4px; gap: 2px; grid-template-columns: minmax(0, 1fr); }
+  header.bar .row { flex-wrap: nowrap; gap: 6px 8px; }
+  header.bar .r2 { flex-wrap: wrap; }
+  header.bar h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header.bar .counts { gap: 6px; font-size: 13px; }
+  header.bar .counts button.need { padding-inline: 5px; }
+  #sync { white-space: nowrap; }
+  .hdet { display: inline-block; position: relative; }
+  #send { margin-left: auto; white-space: nowrap; }
+  #send .agentname, #send .sto + .sto { display: none; }
+  /* The lines of the "⋯" panel. Send stays on the row of the counts, the lines come below it. The note after a Send is a
+     normal line under the counts while it is set (30 s). While it is empty it is clipped and takes no row, but it stays in the
+     page for a screen reader (a live region). The save state shows only the time, so the title keeps its room. */
+  #lastbatch, #refreshed { display: none; }
+  header.bar.det #lastbatch, header.bar.det #refreshed { display: block; flex: 1 1 100%; order: 1; }
+  #sentnote:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #sentnote:not(:empty) { margin-top: 2px; }
+  #sync .svw { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* A phone turned sideways has the width: the two rows sit side by side and the header is one row high. */
+  @media (min-width: 720px) and (max-height: 520px) {
+    header.bar .in { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "r1 r2" "note note"; column-gap: 12px; row-gap: 0; }
+    header.bar .r1 { grid-area: r1; }
+    header.bar .r2 { grid-area: r2; }
+    #sentnote { grid-area: note; }
+    header.bar.det .in { grid-template-columns: minmax(0, 1fr); grid-template-areas: "r1" "r2" "note"; row-gap: 2px; }
+  }
+  /* The buttons of the header are half the height of a touch target, like a row of the options. The 44px rule of a coarse
+     pointer below does not apply to them: the ids here are as strong as the ids there and the extra classes win. */
+  header.bar #hdet, header.bar #refresh, header.bar #send, header.bar #needbox { min-height: 24px; padding-block: 2px; font-size: 13px; line-height: 1.2; }
+  header.bar #hdet { padding-inline: 10px; }
+  /* The same for the controls of a card and of the note box: the Add picture and Add note buttons are half the height of a
+     touch target and the option rows two thirds of it. A whole option row stays the tap target (it is a label). The note box
+     puts its two buttons on one line: its picture row and its button row dissolve into the box, which wraps. The rules carry
+     an extra class or id so that they win over the base rules, which come later in the sheet. */
+  .picrow .pickpic, .notes #addnote { min-height: 22px; min-width: 0; padding: 2px 12px; font-size: 13px; line-height: 1.2; }
+  .picrow .pickpic { border-radius: 6px; }
+  .card .opt { min-height: 29px; padding-block: 3px; }
+  .notes:has(#npic:not([hidden])) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .notes:has(#npic:not([hidden])) > * { flex: 1 1 100%; min-width: 0; }
+  .notes:has(#npic:not([hidden])) > #npic, .notes:has(#npic:not([hidden])) > #npic > .picrow { display: contents; }
+  .notes #npic .pthumbs { order: 1; flex: 1 1 100%; }
+  .notes #npic .picrow > .small { order: 2; flex: 1 1 100%; }
+  .notes #npic .pickpic, .notes > .row { order: 3; }
+  .notes #npic .pickpic { flex: 0 0 auto; }
+  .notes:has(#npic:not([hidden])) > .row { flex: 1 1 0; }
+  .notes:has(#npic:not([hidden])) > .nlist { order: 4; }
+  header.bar { transition: transform 0.2s ease, visibility 0s linear 0s; }
+  header.bar.hide { transform: translateY(-100%); visibility: hidden; transition: transform 0.2s ease, visibility 0s linear 0.2s; }
+  @media (prefers-reduced-motion: reduce) { header.bar, header.bar.hide { transition: none; } }
+  .filtbtn { display: flex; align-items: center; gap: 8px; width: 100%; justify-content: flex-start; margin-bottom: 8px; }
+  .filtbtn .fn { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 7px; border-radius: 999px; background: var(--accent); color: var(--accent-fg); }
+  .filtbtn .fc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .tabfold:not(.open) .tabs { display: none; }
+}
 /* Last in the sheet, so that it wins over every base rule of the same weight. A finger needs 44px in both directions. On a
    coarse pointer the small controls get a 44 by 44 touch area: the text links of a card (Keep as a note, Free note, Clear
    choice, Open guide, Wake, Mark all seen), the Copy buttons, the tabs, the tag chips, the selects and the folds. The rows
-   keep wrapping, so a phone gains height only where a control was under 44px. */
+   keep wrapping, so a phone gains height only where a control was under 44px. The buttons of the header on a narrow screen
+   are the exception (see the narrow block above). */
 @media (pointer: coarse) {
-  #needbox, button.link, .rich .pre .copy, .draft .dcopy, .tab, .chip[aria-pressed], .ctl select, .ctl button, .snz button, .snz input, .bfold > summary, .grp > summary, details > summary { min-height: 44px; }
+  #needbox, #filtbtn, button.link, .rich .pre .copy, .draft .dcopy, .tab, .chip[aria-pressed], .ctl select, .ctl button, .snz button, .snz input, .bfold > summary, .grp > summary, details > summary { min-height: 44px; }
   button.link, .rich .pre .copy, .draft .dcopy, .chip[aria-pressed] { min-width: 44px; }
   details > summary { align-content: center; }
   #refresh, #send, #addnote, .slimrow .open, .opt { min-height: 44px; }
@@ -271,12 +332,13 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
 
 <header class="bar">
   <div class="in">
-    <div class="row">
+    <div class="row r1">
       <h1 id="ttl" class="grow">Decision board</h1>
       <span id="sync" class="small muted" aria-live="polite">Loading</span>
+      <button id="hdet" class="hdet" type="button" aria-expanded="false" aria-controls="lastbatch refreshed" title="Last sent and refreshed" aria-label="Last sent and refreshed">&#8943;</button>
       <button id="refresh" type="button" title="Reload from the database">Refresh</button>
     </div>
-    <div class="row">
+    <div class="row r2">
       <div class="counts"><button id="needbox" class="need" type="button" title="Go to the next card that needs you" aria-disabled="true">Needs you <b id="c-need">0</b></button><span id="infobox" class="info" hidden>Info <b id="c-info">0</b></span><span>Unsent <b id="c-unsent">0</b></span></div>
       <span id="lastbatch" class="small muted grow"></span>
       <span id="refreshed" class="small muted"></span>
@@ -291,7 +353,10 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   <section id="agentnow" class="agentnow" hidden aria-label="Agent status"></section>
   <section id="due" class="due" hidden aria-label="Due today"></section>
   <section id="blocked" class="blocked" aria-label="Blocked on you"></section>
-  <div id="tabs" class="tabs" role="tablist" aria-label="Board tabs"></div>
+  <div id="tabfold" class="tabfold">
+    <button id="filtbtn" class="filtbtn" type="button" aria-expanded="false" aria-controls="tabs">Filters <span id="filtn" class="fn" hidden></span><span id="filtcur" class="fc"></span></button>
+    <div id="tabs" class="tabs" role="tablist" aria-label="Board tabs"></div>
+  </div>
 </div>
 
 <main class="in">
@@ -1522,6 +1587,26 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     endPara(); endList(); endFence();
     return out.join("");
   }
+  // ---- the header of a narrow screen. st is {last, hidden}: the scroll position of the last decision and whether the header
+  // is hidden. top is the height of the header. At or above it (y <= top) the header is always shown. Below it a scroll down
+  // hides it and any scroll up shows it, whatever else happened (a field with focus, the keyboard). A move of less than min
+  // pixels changes nothing and is not counted, so jitter does not toggle it and a slow drag adds up.
+  var HDR = { min: 4, top: 48 };   // top: the limit when the height of the header is not known
+  function hdrStep(st, y, top) {
+    var lim = top > 0 ? top : HDR.top;
+    if (y <= lim) { st.last = y < 0 ? 0 : y; st.hidden = false; return st; }
+    var d = y - st.last;
+    if (Math.abs(d) < HDR.min) return st;
+    st.last = y;
+    st.hidden = d > 0;
+    return st;
+  }
+  // A field that opens the on-screen keyboard: a textarea, or an input of a text kind.
+  function isTextField(tag, type) {
+    tag = String(tag || "").toLowerCase(); type = String(type || "text").toLowerCase();
+    if (tag === "textarea") return true;
+    return tag === "input" && ["text", "search", "email", "url", "tel", "number", "password", ""].indexOf(type) >= 0;
+  }
   // ---- pure: end
 
   // ---- reference guides: HTML and inline SVG through allowlists. The parse happens in an inert
@@ -2093,7 +2178,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     // The agent name sits in a bdi: a long name is cut with an ellipsis, and a right-to-left name cannot reorder the count.
     b.textContent = "";
     if (sending) b.append("Sending (" + n + ")");
-    else b.append("Send to ", h("bdi", { class: "agentname", text: cfg.agent }), " (" + n + ")");
+    else b.append(h("span", { class: "sto", text: "Send " }), h("span", { class: "sto", text: "to " }), h("bdi", { class: "agentname", text: cfg.agent }), " (" + n + ")");
     b.title = sending ? "" : "Send to " + cfg.agent + " (" + n + ")";
     b.disabled = sending || n === 0 || !ready();
     var lb = Array.from(batches.values()).sort(function (a, b2) { return cmpStamp(b2.created, a.created); })[0];
@@ -2108,7 +2193,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     $("settings").textContent = cfg.settings; $("settings").hidden = !cfg.settings;
     $("launchsw").hidden = !Array.from(items.values()).some(function (it) { return validLaunch(it).length; });
     $("launchdev").checked = launchOn;
-    $("sentnote").textContent = sentNote;
+    if ($("sentnote").textContent !== sentNote) { $("sentnote").textContent = sentNote; hdrHold(); }
     $("ttl").textContent = boardTitle(meta);
     document.title = boardTitle(meta).replace(/\s*\[DB\]\s*$/i, "") + " [DB]";
     $("newnote").placeholder = "A message to " + cfg.agent + " that is not tied to an item. It goes out with the next batch.";
@@ -2296,6 +2381,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     var smooth = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     function go(how) { try { el.scrollIntoView({ block: "start", behavior: how }); } catch (e) { el.scrollIntoView(); } }
     el.style.scrollMarginTop = need + "px";
+    hdrHold();
     go(smooth ? "smooth" : "auto");
     // A smooth scroll can stop early. Look once, and jump if the element is still out of place.
     // A touch or a wheel turn in between means that the viewer scrolls, so leave the view alone.
@@ -2316,8 +2402,15 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     }
   }
   var tabsKey = null;
+  // A tap on a tab. On a narrow screen with the fold open, the fold closes after the redraw.
+  function pickTab(key) {
+    var fold = narrow() && $("tabfold").classList.contains("open");
+    if (fold) holdMain();
+    f.tab = key; saveFilter(); render();
+    if (fold) closeFilters(true);
+  }
   function tabButton(key, label, isGuide) {
-    return h("button", { type: "button", role: "tab", class: "tab" + (isGuide ? " g" : ""), "data-tab": key, onclick: function () { f.tab = key; saveFilter(); render(); } },
+    return h("button", { type: "button", role: "tab", class: "tab" + (isGuide ? " g" : ""), "data-tab": key, onclick: function () { pickTab(key); } },
       h("span", { class: "tl", text: label }), isGuide ? null : h("span", { class: "n" }));
   }
   function renderTabs(counts, gl) {
@@ -2334,12 +2427,43 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
         box.append(b);
       });
     }
+    var cur = "All";
     Array.from(box.children).forEach(function (b) {
       var k = b.getAttribute("data-tab"), n = b.querySelector(".n");
       b.setAttribute("aria-selected", k === f.tab ? "true" : "false");
       if (n) n.textContent = String(counts[k] || 0);
+      if (k === f.tab && b.children[0]) cur = b.children[0].textContent;
     });
+    // The Filters button of a narrow screen: how many filters are on (the tab is the only one) and which.
+    var on = f.tab !== "all";
+    $("filtn").textContent = on ? "1" : ""; $("filtn").hidden = !on;
+    $("filtcur").textContent = cur;
   }
+  // A tap on a tab redraws the list, and a short list can make the page shorter than the scroll position. render() reads the
+  // layout on the way, so the browser cuts the position back to the new end, often the top. Keep the old height until the
+  // redraw is done (closeFilters sets the final one).
+  function holdMain() { var m = document.querySelector("main"); m.style.minHeight = m.offsetHeight + "px"; }
+  // Fold the tabs of a narrow screen. After a tap on a tab the fold closes and the focus goes to the Filters button.
+  function closeFilters(refocus) {
+    var fl = $("tabfold");
+    if (!fl.classList.contains("open")) return;
+    fl.classList.toggle("open", false);
+    $("filtbtn").setAttribute("aria-expanded", "false");
+    if (refocus) { try { $("filtbtn").focus({ preventScroll: true }); } catch (e) {} }
+    // The fold is shorter than the open tabs and the list may be short: keep the page tall enough for the scroll position,
+    // or the browser cuts the position back, often to the top. If the Filters button is above the screen, bring it back
+    // under the header, so the new list starts in view.
+    // The minimum height is computed after the scroll, from the place where main ends up.
+    var top = $("filtbtn").getBoundingClientRect().top;
+    if (top < 0) {
+      var hd = document.querySelector("header.bar");
+      hdrHold();
+      window.scrollTo(0, Math.max(0, (window.pageYOffset || 0) + top - (hd ? hd.getBoundingClientRect().height : 0) - 8));
+    }
+    var m = document.querySelector("main"), need = window.innerHeight - m.getBoundingClientRect().top;
+    m.style.minHeight = need > 0 ? Math.ceil(need) + "px" : "";
+  }
+
   // ---- guides. A text guide goes through fmtText, which escapes it first. A reference guide goes
   // through sanitizeRef. A status guide has no Archive button and marks itself seen when shown.
   var guideShown = null, archivedKey = null;
@@ -2700,7 +2824,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     else if (!loaded.config) s.textContent = "Loading";               // nothing saves before meta/config
     else if (totalInflight > 0 || timers.size > 0) s.textContent = "Saving";
     else if (!(loaded.items && loaded.responses)) s.textContent = "Loading";
-    else s.textContent = lastSaved ? "Saved " + lastSaved : "Live";
+    else if (lastSaved) { s.textContent = ""; s.append(h("span", { class: "svw", text: "Saved " }), lastSaved); }
+    else s.textContent = "Live";
   }
   var raf = 0;
   // Set when the start timer found the board still not loaded after 10 s; its text stays until the data is in.
@@ -2992,6 +3117,59 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     db.doc("meta/config").onSnapshot(applyConfigDoc, function () { applyConfigDoc(null); });
     db.doc("meta/status").onSnapshot(applyStatus, function () {});
   }
+
+  // ---- the header of a narrow screen (the media query is the one of the style sheet)
+  var NARROW = "(max-width: 700px), (max-height: 520px) and (pointer: coarse)";
+  var narrowMq = window.matchMedia ? window.matchMedia(NARROW) : null;
+  var hdrSt = { last: 0, hidden: false }, hdrUntil = 0;
+  function narrow() { return !!(narrowMq && narrowMq.matches); }
+  function hdrEl() { return document.querySelector("header.bar"); }
+  function setHdr(hidden) { var hd = hdrEl(); if (hd) hd.classList.toggle("hide", hidden); }
+  function hdrTop() { var hd = hdrEl(); return hd ? hd.offsetHeight : 0; }
+  // A scroll that the page itself starts (Needs you, a jump to a card) shows the header and leaves it alone for a second.
+  function hdrHold(ms) { hdrUntil = clockMs() + (ms || 1000); hdrSt.hidden = false; setHdr(false); }
+  // The only rule: below the header height a scroll down hides the header and any scroll up shows it. Nothing else keeps it
+  // away, so it always comes back. The listener sits on the capture phase of the document, so it also sees a scroll of an
+  // element that holds the header (an app that wraps the page in a scrolling box), not only the scroll of the window.
+  function onHdrScroll(e) {
+    var t = e && e.target, hd = hdrEl(), y;
+    if (!t || t.nodeType === 9) y = window.pageYOffset || 0;
+    else if (t.nodeType === 1 && hd && t.contains(hd)) y = t.scrollTop || 0;
+    else return;
+    if (!narrow()) { hdrSt.last = y; return; }
+    // In the second after a jump of the page itself the header is not hidden by a scroll, but a scroll up still shows it.
+    var was = hdrSt.hidden;
+    hdrStep(hdrSt, y, hdrTop());
+    if (!was && clockMs() < hdrUntil) hdrSt.hidden = false;
+    setHdr(hdrSt.hidden);
+  }
+  document.addEventListener("scroll", onHdrScroll, { passive: true, capture: true });
+  // A text field gets focus: the header goes away once, so the on-screen keyboard has room (not at the top of the page, where
+  // the header belongs). That is all: the field keeps no state, so a scroll up shows the header again with the field still in
+  // focus. Android does not blur a field when the keyboard closes, so focus cannot say whether the keyboard is open.
+  document.addEventListener("focusin", function (e) {
+    if (!narrow() || !e.target || !isTextField(e.target.localName, e.target.type)) return;
+    var y = window.pageYOffset || 0;
+    if (y <= hdrTop()) return;
+    hdrSt.last = y; hdrSt.hidden = true; setHdr(true);
+  });
+  window.addEventListener("resize", function () { if (!narrow()) { hdrSt.hidden = false; setHdr(false); document.querySelector("main").style.minHeight = ""; } });
+  $("hdet").addEventListener("click", function () {
+    var hd = document.querySelector("header.bar"), on = !hd.classList.contains("det");
+    hd.classList.toggle("det", on);
+    hdrHold();
+    $("hdet").setAttribute("aria-expanded", on ? "true" : "false");
+  });
+  // Escape folds the tabs again and puts the focus on the Filters button, when the focus is inside the fold.
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !$("tabfold").classList.contains("open") || !$("tabfold").contains(document.activeElement)) return;
+    closeFilters(true);
+  });
+  $("filtbtn").addEventListener("click", function () {
+    var fl = $("tabfold"), on = !fl.classList.contains("open");
+    fl.classList.toggle("open", on);
+    $("filtbtn").setAttribute("aria-expanded", on ? "true" : "false");
+  });
 
   // ---- wiring
   $("send").addEventListener("click", send);
