@@ -7,6 +7,18 @@ const page = fs.readFileSync(pageFile, "utf8");
 const P = load();
 const run = (ys, st, top) => { st = st || { last: 0, hidden: false }; return ys.map((y) => { P.hdrStep(st, y, top); return st.hidden; }); };
 
+ok("after a smooth scroll the check waits while the offset changes, and corrects only a stopped scroll", () => {
+  assert.equal(P.scrollSettle(100, 160, 20, 70, 0, 23), "wait", "still moving, element not yet in place");
+  assert.equal(P.scrollSettle(100, 160, 70, 70, 0, 23), "wait", "moving, even when it passes the right place");
+  assert.equal(P.scrollSettle(300, 300, 20, 70, 5, 23), "fix", "stopped short: correct");
+  assert.equal(P.scrollSettle(300, 300, 130, 70, 5, 23), "fix", "stopped past it: correct");
+  assert.equal(P.scrollSettle(300, 300, 70, 70, 5, 23), "ok", "stopped in place: leave it");
+  assert.equal(P.scrollSettle(300, 300, 108, 70, 0, 23), "ok", "within the margin below");
+  assert.equal(P.scrollSettle(100, 160, 20, 70, 23, 23), "fix", "tries ran out while moving: correct at last");
+  assert.equal(P.scrollSettle(100, 160, 70, 70, 23, 23), "ok", "tries ran out, in place");
+  assert.equal(P.scrollSettle(100, 160, 120, 70, 3, 23, 20), "abort", "the distance grew: the viewer scrolled away");
+  assert.equal(P.scrollSettle(100, 160, 40, 70, 3, 23, 50), "wait", "the distance shrank: the scroll goes on");
+});
 ok("a scroll down hides the header, but not at or above its height", () => {
   assert.deepEqual(run([0, 10, 30, 48]), [false, false, false, false], "without a measured height the limit is 48");
   assert.deepEqual(run([0, 20, 40, 60, 80]), [false, false, false, true, true]);

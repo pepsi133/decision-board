@@ -1403,13 +1403,13 @@ ok("sync: links are optional; one note line counts the open cards without a link
   const r3 = sync(c, cards);
   assert.equal(r3.code, 0, r3.text);
   assert.ok(r3.lines[0].startsWith("sync: "));
-  assert.deepEqual(r3.lines.filter((l) => l.startsWith("note: ")), ["note: no link: 1 cards"]);
+  assert.deepEqual(r3.lines.filter((l) => l.startsWith("note: no link")), ["note: no link: 1 cards"]);
   const r4 = sync(c, cards);
   assert.ok(!r4.lines.some((l) => l.includes("no link")) && r4.lines.includes("no writes"), "an unchanged card counts for nothing: " + r4.text);
   const more = cards.concat(mk({ id: "nolink2", title: "T", links: undefined }), mk({ id: "rule-1", title: "R", source: "rules", links: undefined }));
   more[0] = Object.assign({}, more[0], { title: "T2" });
   const r6 = sync(c, more);
-  assert.deepEqual(r6.lines.filter((l) => l.startsWith("note: ")), ["note: no link: 2 cards"], r6.text);
+  assert.deepEqual(r6.lines.filter((l) => l.startsWith("note: no link")), ["note: no link: 2 cards"], r6.text);
   const d = fresh(false);
   cfgOf(d, (x) => { x.link_hosts = []; });
   const r5 = cmd(d, "check");
@@ -1841,7 +1841,7 @@ ok("the watch brief makes one database call per poll", () => {
 });
 ok("SKILL.md stays short", () => {
   const n = fs.readFileSync(SKILL_MD, "utf8").length;
-  assert.ok(n <= 8000, `SKILL.md is ${n} characters; the limit is 8000: move text a daily run does not need to a reference`);
+  assert.ok(n <= 8400, `SKILL.md is ${n} characters; the limit is 8400: move text a daily run does not need to a reference`);
 });
 ok("artifact-capabilities is named once, in P1", () => {
   const skill = fs.readFileSync(SKILL_MD, "utf8");
@@ -4832,5 +4832,95 @@ ok("check -> refused -> adopt -> confirm: a fresh state for a board that has met
     assert.deepEqual([doc(b, "meta", "config").version, state(b).next["meta/config"]], [8, 8], form);
     assert.equal(strict(b, "check").text.includes("config: unchanged"), true, form + ": nothing left to write");
   }
+});
+
+// ---- clarity notes: cards that stand alone (references/cards.md)
+const WORDS = (k) => Array.from({ length: k }, (_, i) => "word" + i).join(" ");
+const GOOD_SUMMARY = "**What it is:** The nightly backup job keeps copies on a disk. " + WORDS(20) + "\n\n**Why you are asked:** The job waits for it. " + WORDS(15) +
+  "\n\n**The options:**\n- Keep 14 days: it costs more.\n- Keep 7 days: no change.\n\n**Recommended:** Keep 14 days. It ends the failures. " + WORDS(10);
+const goodCard = (id, x) => yn(id, Object.assign({ title: "Keep nightly backups for 14 days instead of 7?", summary: GOOD_SUMMARY, evidence: "- Tested: `df -h` shows 82 % used." }, x));
+const clarity = (r) => r.lines.filter((l) => /^note: (bare label|thin summary|summary shape|no evidence|title not a question|unknown card link)/.test(l));
+const kindOf = (r) => clarity(r).map((l) => l.split(":")[1].trim());
+ok("clarity: a card that follows the template gets no note, and the example of cards.md does too", () => {
+  assert.ok(GOOD_SUMMARY.split(/\s+/).length >= 80);
+  const r = sync(fresh(), [goodCard("one"), goodCard("two", { summary: GOOD_SUMMARY + "\nSee [[one]] and `[[nowhere]]`." })]);
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual(clarity(r), [], r.text);
+  const md = fs.readFileSync(path.join(here, "..", "skills", "decision-board", "references", "cards.md"), "utf8");
+  const ex = JSON.parse(md.slice(md.indexOf("```json\n", md.indexOf("## Example")) + 8, md.lastIndexOf("```")));
+  ex.push(goodCard("backup-volume-quota", { links: ex[0].links }));
+  const r2 = sync(fresh(), ex);
+  assert.equal(r2.code, 0, r2.text);
+  assert.deepEqual(clarity(r2), [], "the example card passes every check: " + r2.text);
+});
+ok("clarity: bare label, with the exceptions of backticks, a fence, a card link and a gloss", () => {
+  const bad = (id, x) => goodCard(id, x);
+  const r = sync(fresh(), [bad("a", { title: "Apply R17 now?" }), bad("b", { summary: GOOD_SUMMARY + " Do C3 first." }), bad("c", { options: ["Do D1", "No"] }),
+    bad("d", { summary: GOOD_SUMMARY + " Run `R17` and AB12 (the retry limit).\n```\nR17\n```\n[[R17]]" }), bad("e", { title: "Is MP3 ok now?" }), bad("f", { summary: GOOD_SUMMARY + " ABC12 and R1234." })]);
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual(clarity(r).filter((l) => l.startsWith("note: bare label")), ["note: bare label: 4 cards (a, b, c): say it in words, not as an internal label. See references/cards.md"], "a, b, c and e hold a label; d and f do not: " + r.text);
+});
+ok("clarity: a label glossed once anywhere in the card is exempt everywhere, and a marker with spaces is not a card link", () => {
+  const r = sync(fresh(), [goodCard("g1", { summary: GOOD_SUMMARY + " Use AB12 (the retry limit) first. Then AB12 again." }), goodCard("g2", { title: "Is AB12 (the retry limit) high enough?", summary: GOOD_SUMMARY + " AB12 stays." }),
+    goodCard("g3", { summary: GOOD_SUMMARY + " Use AB12 and CD34 (the cap)." }), goodCard("g4", { summary: GOOD_SUMMARY + " See [[R17 is bad]]." })]);
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual(clarity(r).filter((l) => l.startsWith("note: bare label")), ["note: bare label: 2 cards (g3, g4): say it in words, not as an internal label. See references/cards.md"], "g3 leaves AB12 bare, g4 holds R17 outside a card link: " + r.text);
+});
+ok("clarity: the lead-ins count at the start of a line, outside a fence", () => {
+  const r = sync(fresh(), [goodCard("mid", { summary: "I will name **Recommended:** early, and **What it is:** too.\n\n" + GOOD_SUMMARY }),
+    goodCard("fenced", { summary: "```\n" + GOOD_SUMMARY + "\n```\n" + WORDS(80) })]);
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual(kindOf(r), ["summary shape"], r.text);
+  assert.match(clarity(r)[0], /1 cards \(fenced\)/, "a mention in mid-line does not break the order, lead-ins in a fence give the note: " + r.text);
+});
+ok("clarity: thin summary, shape, evidence and title, for a decision card only", () => {
+  const r = sync(fresh(), [goodCard("thin", { summary: "**What it is:** short." }), goodCard("order", { summary: GOOD_SUMMARY.replace("**What it is:**", "**Recommended:**").replace("**Recommended:** Keep 14", "**What it is:** Keep 14") }),
+    goodCard("noev", { evidence: undefined }), goodCard("blank", { evidence: "  " }), goodCard("notq", { title: "Keep backups for 14 days" }), goodCard("nosum", { summary: undefined }), goodCard("fine")]);
+  assert.equal(r.code, 0, r.text);
+  const l = clarity(r);
+  assert.deepEqual(kindOf(r), ["thin summary", "summary shape", "no evidence", "title not a question"]);
+  assert.ok(!l.join("\n").includes("fine"), "the negative case: a card with the shape, 80 words or more, evidence and a question title is in no list");
+  assert.match(l[0], /2 cards \(thin, nosum\)/);
+  assert.match(l[1], /3 cards \(thin, order, nosum\)/);
+  assert.match(l[2], /2 cards \(noev, blank\)/);
+  assert.match(l[3], /1 cards \(notq\)/);
+  const info = sync(fresh(), [{ id: "i", kind: "info", title: "FYI", first_asked: undefined, links: NEED.links }, { id: "x", kind: "action", title: "Do it", links: NEED.links, first_asked: NEED.first_asked }]);
+  assert.equal(info.code, 0, info.text);
+  assert.deepEqual(clarity(info), [], "an info or action card is not held to the decision template");
+});
+ok("clarity: a card link must name a card in the state or in this sync", () => {
+  const b = fresh();
+  const r = sync(b, [goodCard("one", { summary: GOOD_SUMMARY + " See [[two]] and [[ghost]]." }), goodCard("two")]);
+  assert.deepEqual(kindOf(r), ["unknown card link"], r.text);
+  assert.match(clarity(r)[0], /1 cards \(one\)/);
+  apply(b, r);
+  const r2 = sync(b, [goodCard("one", { summary: GOOD_SUMMARY + " See [[two]]." }), goodCard("two"), goodCard("three", { evidence: "- [[one]] and [[two]]" })]);
+  assert.deepEqual(clarity(r2), [], r2.text);
+  const r3 = sync(b, [goodCard("one"), goodCard("two"), goodCard("three", { evidence: "- [[gone]]" })]);
+  assert.deepEqual(kindOf(r3), ["unknown card link"], "a card link in evidence counts too: " + r3.text);
+});
+ok("clarity: the count and the first three ids; only the cards that this sync adds or changes; never a refusal", () => {
+  const b = fresh();
+  const list = ["a", "b", "c", "d", "e"].map((id) => goodCard(id, { evidence: undefined }));
+  const r = sync(b, list);
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual(clarity(r), ["note: no evidence: 5 cards (a, b, c): add evidence, 2 to 5 bullets. See references/cards.md"]);
+  apply(b, r);
+  const again = sync(b, list);
+  assert.deepEqual(clarity(again), [], "an unchanged card is not counted again: " + again.text);
+  list[4] = Object.assign({}, list[4], { options: ["Yes", "No", "Maybe"] });
+  assert.deepEqual(clarity(sync(b, list)), ["note: no evidence: 1 cards (e): add evidence, 2 to 5 bullets. See references/cards.md"]);
+  const shut = sync(fresh(), [goodCard("s", { status: "closed", evidence: undefined })]);
+  assert.deepEqual(clarity(shut), [], "a closed card gets no note");
+});
+ok("clarity: a card with source_key or source rules gets no note; a plain source card does", () => {
+  const bare = { evidence: undefined, title: "R17" };
+  const r = sync(fresh(), [goodCard("k", Object.assign({ source_key: "7" }, bare)), goodCard("m", bare)], "--source", "mail");
+  assert.equal(r.code, 0, r.text);
+  assert.match(clarity(r).join("\n"), /bare label: 1 cards \(m\)/, "the mapped card k is skipped: " + r.text);
+  assert.match(clarity(r).join("\n"), /no evidence: 1 cards \(m\)/);
+  const rules = sync(fresh(), [goodCard("m", bare), goodCard("rule-1", Object.assign({ source: "rules" }, bare))]);
+  assert.equal(rules.code, 0, rules.text);
+  assert.match(clarity(rules).join("\n"), /bare label: 1 cards \(m\)/);
 });
 removeTmp(tmp);

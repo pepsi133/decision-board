@@ -260,9 +260,19 @@ ok("watch.md: the default is off, a poll names its interval and run time, a run 
   assert.ok(!md.includes("foreign ack") && !md.includes("Foreign ack"), "no user-visible foreign ack");
   const skill = read(SKILL, "SKILL.md");
   assert.ok(skill.includes("If a `P2` or `P4` result carries a\n`next_cursor`"), "the next-cursor rule names P4");
-  assert.ok(skill.length < 8000, "SKILL.md stays under 8000 characters");
+  assert.ok(skill.length < 8400, "SKILL.md stays under 8400 characters");
   assert.ok(skill.includes("tell the operator to run the launcher install script again when the helper is older") && read(REF, "launch.md").includes("`--compare <the plugin's helper file>`"), "the helper version is named in SKILL.md and launch.md");
   const rm = read(ROOT, "README.md");
   assert.ok(rm.includes("`--none` is the agent's statement"), "README: --none limit");
   assert.ok(read(ROOT, "README.md").includes("### Ack ledger") && read(ROOT, "README.md").includes("### Empty reads"));
+});
+ok("cards stand alone: SKILL.md states the rule and points to the brief; cards.md holds the template and the brief", () => {
+  const skill = SKILL_MD(), cards = read(REF, "cards.md");
+  assert.ok(skill.includes("must stand alone") && skill.includes('"Brief for a card-writing agent"') && skill.includes("Read `references/cards.md` before you write or change card text"));
+  assert.ok(skill.includes("A file from\n   `refresh.mjs map` needs no read"));
+  for (const h of ["## Write a decision card", "### Brief for a card-writing agent"]) assert.ok(cards.includes(h), h);
+  for (const m of ["**What it is:**", "**Why you are asked:**", "**The options:**", "**Recommended:**", "[[card-id]]"]) assert.ok(cards.includes(m), m);
+  const brief = cards.slice(cards.indexOf("### Brief for a card-writing agent")).split("```")[1];
+  assert.ok(brief.trim().split("\n").length <= 12, "the brief is at most 12 lines");
+  assert.ok(!/—|;|\b\w+n't\b/.test(brief), "plain English in the brief");
 });

@@ -34,13 +34,18 @@ it out of git with its own `.gitignore`, or `check` says why not). The calls `P1
 
 ## Post, change or close cards
 
-1. If you write a card file yourself, read `references/cards.md` first (once per session). A file from
+The operator reads each card on a phone, with no session beside it, so a card must stand alone. Use no internal label (`R17`, "the plan"): say it in words.
+When another agent writes cards, copy the "Brief for a card-writing agent" from `references/cards.md` into the prompt,
+with its absolute path.
+
+1. Read `references/cards.md` before you write or change card text (once per session). A file from
    `refresh.mjs map` needs no read. Write the cards as a JSON list, one file per source, for example
    `.board/mail.json`.
 2. Run `node S sync .board/mail.json --source mail [.board/gh.json --source gh ...]`. Give `--source` only for a file that
    mirrors a source, because it closes the cards of that source that the file no longer holds.
    Its line names the cards it closes and reopens. If it
-   prints problems or a refusal, do what it says and rerun.
+   prints problems or a refusal, do what it says and rerun. A `note:` line (bare label, summary, evidence, title,
+   card link) flags a card that is not standalone: fix it and sync again.
 3. Pass the array to `P3`. With a poll set, then run `node S watch --confirmed` and do what it prints.
 
 A card posted again with the same `id` changes it. `node S close <id>...` closes cards; a card closed by `close` or

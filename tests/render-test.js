@@ -268,7 +268,7 @@ ok("sanitizeRef: a link of <a> is kept on a link_hosts host or as a # target; an
 ok("HTML reaches the page only at the known places, each through fmtText", () => {
   const src = fs.readFileSync(pageFile, "utf8"), js = src.slice(src.indexOf("<script>"));
   const re = /[\w.$[\]"]+(\.(innerHTML|outerHTML)|\[\s*["'](innerHTML|outerHTML)["']\s*\])\s*=[^;]*|insertAdjacentHTML|document\.write|createContextualFragment|Reflect\.set|setHTML|srcdoc|outerHTML/g, sites = js.match(re);
-  assert.deepEqual(sites, ["c.summary.innerHTML = fmtText(it.summary)", "c.evBody.innerHTML = fmtText(it.evidence)", "body.innerHTML = fmtText(s.body)"]);
+  assert.deepEqual(sites, ["c.summary.innerHTML = fmtText(it.summary, cardTitle)", "c.evBody.innerHTML = fmtText(it.evidence, cardTitle)", "body.innerHTML = fmtText(s.body)"]);
   // The check sees every other way to write HTML.
   const probe = 'e["innerHTML"] = x; e[\'outerHTML\'] = x; Reflect.set(e, "innerHTML", x); e.setHTML(x); f.srcdoc = x; e.outerHTML = x; e.insertAdjacentHTML("beforeend", x); document.write(x); r.createContextualFragment(x);';
   assert.equal(probe.match(re).length, 9, "a positive control for the pattern");

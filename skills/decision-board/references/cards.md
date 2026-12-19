@@ -16,8 +16,8 @@ indent at the start of a line raises `rev`. `options`, `recommendation`, `draft`
 | Field | Value |
 |---|---|
 | `id` | Required. A short slug, for example `backup-retention`: letters, digits and `_ - . ~ : @ +`, not `.` or `..`, and not starting with `-` or `~`. Never `__proto__`, `constructor` or `prototype`. Keep it when the card changes. To replace a card, close it and post a new id: an id belongs to one finding for good, and the id of a purged card is retired: `sync` refuses it |
-| `title` | Required. A plain question that one option answers, at most about 90 characters |
-| `summary`, `evidence` | Text in the format below. `evidence` folds away |
+| `title` | Required. A question that one option answers, ending in `?`, about 6 to 17 words. A decision card follows the template below |
+| `summary`, `evidence` | Text in the format below. A decision card needs both. `evidence` folds away on the page, but the operator opens it to check you |
 | `draft` | Only the text the operator pastes elsewhere: a reply, a prompt, a message. Raw text: no preface, no notes, no approval line, no fence. Copy copies it byte for byte. Where it goes, why, and any caveat go in `summary` |
 | `draft_label` | Where the draft goes, for example `Reply in the thread`. Plain text; needs `draft` |
 | `options` | Required on a decision card: 2 to 8 complete answers. An action or info card may leave it out: the kind supplies the default options, and a card's own `options` win when given |
@@ -40,15 +40,53 @@ indent at the start of a line raises `rev`. `options`, `recommendation`, `draft`
 The operator reads the card on a phone, without your session: it must stand alone.
 
 - One decision or one action per card. Quote the real setting or command in backticks.
+- A decision card follows the template in "Write a decision card".
 - For a board that the operator opens again and again to see what needs them, read `references/triage.md`.
-- Name the account, host or repository; an internal label such as `R17` means nothing on a phone.
+- Name the account, host or repository. Never use an internal label such as `R17` or "the C0 plan": say the thing in words. Name another card by its title or `[[card-id]]`.
 - For a change, write `Before:` (what is in place), `Now:` (what goes wrong), `Suggested:` (the new
-  value), and `Why:` and `Risk:` when they help. Measurements go into `evidence`.
+  value), and `Why:` and `Risk:` when they help, inside `**What it is:**`. Measurements go into `evidence`.
 - Every action for the operator gets a card with `blocks`, even when a guide holds the steps: a
   terminal reply scrolls away.
 - Safety mechanisms that are the operator's own to manage stay off the cards as choices.
 - When a "done" needs a check, check it yourself, then add --close <id> --result <id> '<what you checked>' to the ack of that batch.
 - A text to paste goes in `draft`, never in a fenced block. `sync` warns when a draft starts with a label such as `DRAFT` or `Note:`.
+
+## Write a decision card
+
+- `title`: a question that ends in `?`.
+- `summary`: four bold lead-ins, each its own paragraph, in this order. About 100 to 250 words.
+  1. `**What it is:**` The thing and its state, as if the reader never saw it. Gloss a term in parentheses at first use. A product name such as `S3` goes in backticks.
+  2. `**Why you are asked:**` What waits or stays open without an answer. Name another card by its title or `[[card-id]]`, never by a bare id or a plan label.
+  3. `**The options:**` One bullet per option: what it changes, what it costs or needs first.
+  4. `**Recommended:**` One option word for word, and one reason.
+- `evidence`: 2 to 5 bullets. What you tested, what you did not test, and the file or command in backticks.
+- `options`: 2 to 5 complete answers. `Other, see note` as the last one is a good default.
+- Write each assumption out, so the operator can correct it.
+
+`sync` prints one `note:` line per kind, with the count and the first three ids, for an open card that it adds or changes. It never refuses. It skips cards that carry `source_key` and cards with source `rules`. A card of kind `action` or `info` gets only the first and last note.
+
+- A bare label (one or two capital letters and one to three digits, such as `R17`) in the title, summary or an option. A label in backticks, or glossed as `R17 (the retry limit)`, passes.
+- A summary under 80 words, without the four lead-ins, or with them out of order.
+- No `evidence`.
+- A title that does not end in `?`.
+- A `[[card-id]]` that names no card on the board.
+
+Not checked, so check it yourself: one question per card, options that are complete answers, a named host, account or file.
+
+### Brief for a card-writing agent
+
+When another agent writes the cards, copy this block into its prompt:
+
+```
+You write cards for a decision board. The operator reads each card on a phone, with no session beside it.
+1. Read references/cards.md of the decision-board skill first.
+2. Each card stands alone. Use no internal label (R17, C3, "the plan"). Say the thing in words.
+3. Name the host, account, repository or file. Gloss a term in parentheses at first use.
+4. A decision card has a title that ends in ?, a summary with the four bold lead-ins, and evidence in 2 to 5 bullets.
+5. One question per card. The options are complete answers. Write each assumption out.
+6. Name another card by its title or [[card-id]].
+7. Fix every note that sync prints.
+```
 
 ## Text format
 
@@ -63,17 +101,18 @@ The operator reads the card on a phone, without your session: it must stand alon
 | `### ` at the start of a line | A small heading |
 | `**text**`, `` `text` `` | Bold, inline code |
 | `Before:`, `Now:`, `Suggested:`, `Why:`, `Risk:`, `Your answer:` at the start of a line | The label in bold |
+| `[[card-id]]` in `summary` or `evidence`, not in backticks or a fence | A link that shows the title of that card and goes to it. An id that the page does not know shows as plain text |
 
-Links go in `links`; the text takes no links, tables or images. `title` and `blocks` are plain text.
+Links go in `links`. The text takes no links except a card link, and no tables or images. `title` and `blocks` are plain text.
 
 ## Example
 
 ```json
 [{"id": "backup-retention", "source": "infra", "blocks": "the nightly backup",
   "title": "Keep nightly backups for 14 days instead of 7?",
-  "summary": "Before: `retention_days = 7` in `backup.toml`\nNow: the job fails on day 9 when the volume fills\nSuggested: `retention_days = 14` and a second volume of 200 GB\n\nRisk: the second volume adds a monthly cost.",
-  "evidence": "- `df -h /backup` shows 82 % used\n- The log of the account `backup-runner` shows one failure on day 9",
-  "options": ["Keep 14 days, add the volume", "Keep 7 days", "Ask me later"],
+  "summary": "**What it is:** The nightly backup job on `lab-vm-01` keeps copies on a 200 GB volume (a disk used only for backups).\nBefore: `retention_days = 7` in `backup.toml`\nNow: the volume is 82 % full, and the job failed once when a large dump arrived\nSuggested: `retention_days = 14` and a second volume of 200 GB\n\n**Why you are asked:** The nightly backup waits for your answer. Without it the volume fills again and the job fails again. The card [[backup-volume-quota]] asks about the same volume.\n\n**The options:**\n- Keep 14 days, add the volume: the window doubles and the failures stop. It adds a monthly cost and needs a mount on `lab-vm-01` first.\n- Keep 7 days: no cost and no change. The job can fail again when the volume fills.\n- Other, see note: write what you prefer.\n\n**Recommended:** Keep 14 days, add the volume. It ends the failures, and the cost is small.",
+  "evidence": "- Tested: `df -h /backup` shows 82 % used.\n- Tested: the log of the account `backup-runner` shows one failure, on day 9.\n- Not tested: the price of the second volume. The monthly cost is an estimate.\n- Source: `/var/log/backup/nightly.log` on `lab-vm-01`.",
+  "options": ["Keep 14 days, add the volume", "Keep 7 days", "Other, see note"],
   "recommendation": "Keep 14 days, add the volume",
   "links": [{"label": "Backup job log", "url": "https://wiki.example.com/backup/nightly"}],
   "tags": ["cost"],

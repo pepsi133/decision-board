@@ -1149,6 +1149,31 @@ function syncFiles(raw) {
   if (!files.length) fail("sync: name the card file");
   return files;
 }
+// The ways a card fails to stand alone (references/cards.md). A note, never a refusal. A decision card is checked for all
+// of them, any other kind for a bare label and a card link only.
+const LEAD_INS = ["**What it is:**", "**Why you are asked:**", "**The options:**", "**Recommended:**"];
+const CLARITY = [["bare label", "say it in words, not as an internal label"], ["thin summary", "write the summary with all four lead-ins, about 100 to 250 words"],
+  ["summary shape", "put the four bold lead-ins in order"], ["no evidence", "add evidence, 2 to 5 bullets"], ["title not a question", "end the title with ?"],
+  ["unknown card link", "[[card-id]] must name a card on the board"]];
+function clarityKinds(c, known) {
+  const out = [], dec = c.kind === undefined || c.kind === "decision", s = typeof c.summary === "string" ? c.summary : "";
+  // A label that is glossed in parentheses once, anywhere in the title, summary or options, is a named term, not a bare label.
+  const texts = [c.title, s].concat(Array.isArray(c.options) ? c.options : []).filter((t) => typeof t === "string")
+    .map((t) => t.replace(/```[\s\S]*?(```|$)/g, " ").replace(/`[^`\n]*`/g, " ").replace(/\[\[[A-Za-z0-9_.~:@+-]{1,100}\]\]/g, " "));
+  const glossed = new Set(texts.flatMap((t) => t.match(/\b[A-Z]{1,2}\d{1,3}\b(?= \()/g) || []));
+  if (texts.some((t) => (t.match(/\b[A-Z]{1,2}\d{1,3}\b/g) || []).some((x) => !glossed.has(x)))) out.push(0);
+  if (dec) {
+    if (s.trim().split(/\s+/).filter(Boolean).length < 80) out.push(1);
+    const body = s.replace(/```[\s\S]*?(```|$)/g, " ");
+    const at = LEAD_INS.map((m) => body.search(new RegExp("^" + m.replace(/\*/g, "\\*"), "m")));
+    if (at.some((x, i) => x < 0 || (i && x < at[i - 1]))) out.push(2);
+    if (typeof c.evidence !== "string" || !c.evidence.trim()) out.push(3);
+    if (typeof c.title === "string" && !c.title.trim().endsWith("?")) out.push(4);
+  }
+  const text = [s, c.evidence].filter((t) => typeof t === "string").join("\n").replace(/```[\s\S]*?(```|$)/g, " ").replace(/`[^`\n]*`/g, " ");
+  if ((text.match(/\[\[[A-Za-z0-9_.~:@+-]{1,100}\]\]/g) || []).some((m) => !known.has(m.slice(2, -2)))) out.push(5);
+  return out;
+}
 // A card of a card file in a problem line: its id (quoted when it is not an id), else its place in the files.
 const cardName = (c, i) => (c && typeof c.id === "string" && c.id ? qid(c.id) : "#" + (i + 1));
 function cmdSync(a, log) {
@@ -1207,7 +1232,7 @@ function cmdSync(a, log) {
   }
   if (errs.length) fail(errs);
   const t = now(), n = { new: 0, rev: 0, changed: 0, same: 0 }, closed = [], reopened = [], held = new Set(r.st.held || []);
-  const noLink = [];
+  const noLink = [], clarity = CLARITY.map(() => []), known = new Set(r.st.cards.map((x) => x.id).concat(Array.from(ids)));
   const warn = [];
   const defPri = P.cfg.priorities[Math.min(1, P.cfg.priorities.length - 1)].id;
   // ctl is keyed by card id, so it has no prototype: an id such as constructor reads as absent.
@@ -1244,6 +1269,8 @@ function cmdSync(a, log) {
     if (old && strip(doc) === strip(ex)) { n.same++; continue; }
     // The no-link count: open cards new or changed in this sync, not the operator's rule cards.
     if (doc.status === "open" && lower(doc.source) !== "rules" && !(Array.isArray(doc.links) && doc.links.length)) noLink.push(c.id);
+    // The clarity notes: the same cards, and not a card that a map file brought from a source.
+    if (doc.status === "open" && lower(doc.source) !== "rules" && doc.source_key === undefined) clarityKinds(doc, known).forEach((k) => clarity[k].push(c.id));
     if (old && old.status === "closed" && doc.status === "open") reopened.push(c.id);
     doc.rev = old ? old.rev + (content || back ? 1 : 0) : 1;
     if (old && ex.result) { if (doc.rev === old.rev) { doc.result = ex.result; doc.result_at = ex.result_at; } else dropped.push(c.id); }
@@ -1277,6 +1304,7 @@ function cmdSync(a, log) {
   if (warn.length > 3) log(`warning: and ${warn.length - 3} more drafts that start with a label`);
   const cleared = clearFailed(r, sources, closedOf, log);
   keepEvents(r, ev, t, log);
+  CLARITY.forEach(([name, what], k) => { if (clarity[k].length) log(`note: ${name}: ${clarity[k].length} cards (${clarity[k].slice(0, 3).join(", ")}): ${what}. See references/cards.md`); });
   if (n.new + n.rev + n.changed + closed.length) { r.st.refreshed = t; r.putCards(); }
   else if (cleared) r.putCards();
   r.st.held = Array.from(held);

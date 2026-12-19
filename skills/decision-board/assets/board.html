@@ -91,6 +91,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
 button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
 button.link { border: 0; background: none; padding: 2px 4px; min-height: 0; color: var(--accent); }
+.rich .cardlink { color: var(--accent); text-decoration: underline; cursor: pointer; border-radius: 3px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .blocked, .due { margin: 10px 0; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 6px; min-width: 0; }
@@ -314,6 +315,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   #needbox, #filtbtn, button.link, .rich .pre .copy, .draft .dcopy, .tab, .chip[aria-pressed], .ctl select, .ctl button, .snz button, .snz input, .bfold > summary, .grp > summary, details > summary { min-height: 44px; }
   button.link, .rich .pre .copy, .draft .dcopy, .chip[aria-pressed] { min-width: 44px; }
   details > summary { align-content: center; }
+  .rich .cardlink { padding: 12px 2px; margin: -12px 0; }
   #refresh, #send, #addnote, .slimrow .open, .opt { min-height: 44px; }
 }
 .picrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; min-width: 0; }
@@ -1554,13 +1556,20 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   function esc(s) {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
-  function inline(t) {
+  // A card link [[card-id]]: a span (role button) that shows the title of that card, or the plain id when the card is not known. Only
+  // when fmtText gets a lookup (a card's summary and evidence). The id has no character that needs escaping.
+  function cardLink(id, title) {
+    var t = typeof title === "string" ? title.trim() : "";
+    return t ? '<span class="cardlink" role="button" tabindex="0" data-card="' + id + '">' + esc(t) + "</span>" : id;
+  }
+  function inline(t, look) {
     return t.split(/(`[^`\n]+`)/).map(function (part, i) {
       if (i % 2) return "<code>" + part.slice(1, -1) + "</code>";
-      return part.replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
+      part = part.replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
+      return look ? part.replace(/\[\[([A-Za-z0-9_.~:@+-]{1,100})\]\]/g, function (m, id) { return cardLink(id, look(id)); }) : part;
     }).join("");
   }
-  function fmtText(src) {
+  function fmtText(src, look) {
     var lines = esc(typeof src === "string" ? src : "").replace(/\r\n?/g, "\n").split("\n");
     var out = [], para = [], list = null, fence = null, m, re = LABEL_RE;
     function endPara() { if (para.length) { out.push("<p>" + para.join("<br>") + "</p>"); para = []; } }
@@ -1576,16 +1585,23 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       if (/^\s*```/.test(ln)) { if (fence) endFence(); else { endPara(); endList(); fence = []; } return; }
       if (fence) { fence.push(ln); return; }
       if (!ln.trim()) { endPara(); endList(); return; }
-      if (ln.indexOf("- ") === 0) { row("ul", "", inline(ln.slice(2).trim())); return; }
+      if (ln.indexOf("- ") === 0) { row("ul", "", inline(ln.slice(2).trim(), look)); return; }
       m = /^(\d{1,9})\. +(.*)$/.exec(ln);
-      if (m) { row("ol", ' start="' + m[1] + '"', inline(m[2].trim())); return; }
+      if (m) { row("ol", ' start="' + m[1] + '"', inline(m[2].trim(), look)); return; }
       endList();
-      if (ln.indexOf("### ") === 0) { endPara(); out.push("<h4>" + inline(ln.slice(4).trim()) + "</h4>"); return; }
+      if (ln.indexOf("### ") === 0) { endPara(); out.push("<h4>" + inline(ln.slice(4).trim(), look) + "</h4>"); return; }
       m = re.exec(ln);
-      para.push(m ? "<strong>" + m[1] + ":</strong> " + inline(m[2]) : inline(ln));
+      para.push(m ? "<strong>" + m[1] + ":</strong> " + inline(m[2], look) : inline(ln, look));
     });
     endPara(); endList(); endFence();
     return out.join("");
+  }
+  // The title of a card for a card link, "" when the page does not know the card.
+  function cardTitle(id) { var x = items.get(id); return x && typeof x.title === "string" ? x.title : ""; }
+  // The titles that the card links of a card show, so that the page writes the text again when one of them changes.
+  function linkedTitles(it) {
+    var m = ((it.summary || "") + "\n" + (it.evidence || "")).match(/\[\[[A-Za-z0-9_.~:@+-]{1,100}\]\]/g) || [];
+    return m.map(function (x) { return cardTitle(x.slice(2, -2)); });
   }
   // ---- the header of a narrow screen. st is {last, hidden}: the scroll position of the last decision and whether the header
   // is hidden. top is the height of the header. At or above it (y <= top) the header is always shown. Below it a scroll down
@@ -1606,6 +1622,15 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     tag = String(tag || "").toLowerCase(); type = String(type || "text").toLowerCase();
     if (tag === "textarea") return true;
     return tag === "input" && ["text", "search", "email", "url", "tel", "number", "password", ""].indexOf(type) >= 0;
+  }
+  // What the check after a smooth scroll does. y0 and y1 are the scroll offsets one frame apart, top the element's
+  // distance from the viewport top, need the place it should be at. "wait" while the scroll still moves (and the tries
+  // last), "fix" when it has stopped, or the tries ran out, with the element out of place, else "ok". lastDist is |top - need| at
+  // the last sample: when it grew, the viewer scrolled away (PageUp, a scrollbar drag), so "abort" and leave the view.
+  function scrollSettle(y0, y1, top, need, tries, max, lastDist) {
+    if (lastDist !== undefined && Math.abs(top - need) > lastDist + 1) return "abort";
+    if (y0 !== y1 && tries < max) return "wait";
+    return top < need - 10 || top > need + 40 ? "fix" : "ok";
   }
   // ---- pure: end
 
@@ -2080,8 +2105,8 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     c.dot.hidden = !dotOn(it, seenCards);
     renderMeta(c, it, clockMs());
     // fmtText escapes the text. Write the HTML only when the text changed, so that a "Copied" label and a selection stay.
-    var rich = JSON.stringify([it.summary, it.evidence]);
-    if (c.rich !== rich) { c.rich = rich; c.summary.innerHTML = fmtText(it.summary); c.evBody.innerHTML = fmtText(it.evidence); }
+    var rich = JSON.stringify([it.summary, it.evidence, linkedTitles(it)]);
+    if (c.rich !== rich) { c.rich = rich; c.summary.innerHTML = fmtText(it.summary, cardTitle); c.evBody.innerHTML = fmtText(it.evidence, cardTitle); }
     renderDraft(c, it);
     var cg = guideForItem(Array.from(guides.values()), it.id);
     c.guide.hidden = !cg;
@@ -2374,7 +2399,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   }
   // Scroll an element to just below the sticky header. The header height changes with the
   // width of the screen and the text in it, so measure it at the time of the tap.
-  var viewTimer = 0, flashTimer = 0;
+  var viewTimer = 0, flashTimer = 0, viewSeq = 0;
   function bringIntoView(el, flash) {
     var hd = document.querySelector("header.bar");
     var need = (hd ? (parseFloat(getComputedStyle(hd).top) || 0) + hd.getBoundingClientRect().height : 0) + 8;
@@ -2383,15 +2408,36 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     el.style.scrollMarginTop = need + "px";
     hdrHold();
     go(smooth ? "smooth" : "auto");
-    // A smooth scroll can stop early. Look once, and jump if the element is still out of place.
+    // A smooth scroll can stop early. Look after it, and jump if the element is still out of place.
     // A touch or a wheel turn in between means that the viewer scrolls, so leave the view alone.
     clearTimeout(viewTimer);
-    function stop() { clearTimeout(viewTimer); }
-    viewTimer = setTimeout(function () {
-      window.removeEventListener("touchstart", stop); window.removeEventListener("wheel", stop);
+    function stop() { clearTimeout(viewTimer); viewSeq++; }
+    // The smooth scroll of a far jump can still run at that time, so correct only after it has stopped: compare the
+    // offset one frame apart, and look again while it changes, for about 3 s at most.
+    var seq = ++viewSeq, tries = 0, lastDist = Math.abs(el.getBoundingClientRect().top - need);
+    function done() { seq = -1; window.removeEventListener("touchstart", stop); window.removeEventListener("wheel", stop); }
+    // Sample every frame, so a PageUp or a scrollbar drag during the smooth scroll shows as a distance that grew.
+    function sample() {
+      if (seq !== viewSeq) return;
       var top = el.isConnected ? el.getBoundingClientRect().top : need;
-      if (top < need - 10 || top > need + 40) go("auto");
-    }, 700);
+      if (scrollSettle(0, 0, top, need, 0, 0, lastDist) === "abort") { viewSeq++; clearTimeout(viewTimer); done(); return; }
+      lastDist = Math.abs(top - need);
+      requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+    function check() {
+      var y0 = window.pageYOffset;
+      requestAnimationFrame(function () {
+        if (seq !== viewSeq) return;
+        var top = el.isConnected ? el.getBoundingClientRect().top : need;
+        var act = scrollSettle(y0, window.pageYOffset, top, need, tries++, 23, lastDist);
+        lastDist = Math.abs(top - need);
+        if (act === "wait") { hdrHold(); viewTimer = setTimeout(check, 100); return; }
+        done();
+        if (act === "fix") go("auto");
+      });
+    }
+    viewTimer = setTimeout(check, 700);
     window.addEventListener("touchstart", stop, { once: true, passive: true });
     window.addEventListener("wheel", stop, { once: true, passive: true });
     if (flash) {
@@ -3180,6 +3226,16 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
   $("npic").append(notePic.row);
   wirePictures();
   $("launchdev").addEventListener("change", function () { launchOn = $("launchdev").checked; saveLaunch(); render(); });
+  // A card link in a summary or evidence: go to that card.
+  document.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest ? e.target.closest(".cardlink") : null;
+    if (b) goToCard(b.getAttribute("data-card"));
+  });
+  document.addEventListener("keydown", function (e) {
+    var b = e.target && e.target.classList && e.target.classList.contains("cardlink") ? e.target : null;
+    if (!b || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault(); goToCard(b.getAttribute("data-card"));
+  });
   // Copy button of a preformatted block. If the clipboard is closed, select the text instead.
   document.addEventListener("click", function (e) {
     var b = e.target && e.target.closest ? e.target.closest("button.copy") : null;
