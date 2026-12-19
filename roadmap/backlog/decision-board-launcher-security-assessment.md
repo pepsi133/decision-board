@@ -4,7 +4,7 @@ proposed_by: pepsi133
 created: 2026-11-27
 ---
 
-# Decision board launcher: an independent security assessment by execution on macOS
+# Decision board launcher: an independent security assessment by execution on macOS and Linux
 
 ## Problem
 
@@ -15,9 +15,9 @@ from an agent, and that text can be hostile.
 The guardrails and tests of the helper are not independent evidence. A reviewer who did not write
 the code must attack the helper and show that only configured commands can run.
 
-The helper is built for macOS, and it is not yet tested by an independent run there. The tests in
-`launcher/tests/` read the macOS install scripts as text, and CI runs the tests on Linux and on macOS. The README of
-the launcher states the same under "Platform support".
+The helper covers Windows with WSL, macOS and plain Linux. No independent run has tested it on macOS or
+on a Linux desktop. The tests in `launcher/tests/` read the install scripts as text, and CI runs the tests on Linux and on
+macOS. The README of the launcher states the same under "Platform support".
 
 ## Guardrails of the helper
 
@@ -38,16 +38,19 @@ Each point is in `launcher/helper/board_launcher.py`, and `launcher/tests/helper
   different user, or that other users can write. The same holds for its folder, and for the file
   that the install script saves beside the helper.
 - Confirm. Every entry opens only after the operator clicks OK in a window, and no key switches
-  the question off. One question shows at a time.
+  the question off. One question shows at a time. On Linux the window is zenity, started with
+  `--no-markup` and without the `ZENITY_*` and `DIALOG_*` status variables. Without `DISPLAY` or
+  `WAYLAND_DISPLAY` no window shows, and no entry opens.
 - The log keeps the length of a refused input, not its text.
 
 ## What the assessment must attack
 
 - URL parsing: encoded characters, Unicode look-alikes, a newline at the end, case, length, empty
   parts, and the form in which each operating system and browser passes the URL.
-- Each path from a name to a shell. Three places compose a command line: the registry command
-  on Windows, `do shell script` in the macOS handler application, and the quoted command text that
-  the helper gives to iTerm. The fixed `sh -c` script that keeps a failed tab open is a fourth place.
+- Each path from a name to a shell. Four places compose a command line: the registry command
+  on Windows, `do shell script` in the macOS handler application, the quoted command text that
+  the helper gives to iTerm, and the `Exec` line of the Linux `.desktop` file. The fixed `sh -c` script
+  that keeps a failed tab open is a fifth place.
 - The second argument on Windows. A caller other than the browser can add quotes to the URL. Check
   that `--run`, `--check`, `--report` and `--test-link` give such a caller nothing.
 - Trust in the configuration file and in `install.json`: symbolic links, a race between the check
@@ -59,12 +62,15 @@ Each point is in `launcher/helper/board_launcher.py`, and `launcher/tests/helper
   confirm window, and a page that times its call to a real click of the operator.
 - The confirm window: its text, its default button, its timeout, and a failure of the window
   program.
-- The handler registration on each operating system: who can replace the registry key or the
-  application, the ad hoc signature on macOS, and a second handler for the same scheme.
-- The install and uninstall scripts: each path that they write, quoting of paths with special
-  characters, and a second run over an existing installation.
+- The handler registration on each operating system: who can replace the registry key, the
+  application or the `.desktop` file, the ad hoc signature on macOS, and a second handler for the same scheme
+  (on Linux, whatever `xdg-mime query default` names).
+- The install and uninstall scripts, including `install-linux.sh` and `uninstall-linux.sh`: each path that they
+  write, quoting of paths with special characters (the Linux script refuses a home folder with a space or a
+  reserved character), and a second run over an existing installation.
 - Entries whose command takes arguments: `term` with `argv`, `agent` with `args`, `ide_command`,
-  `agents` and a `terminal` given as words. Check that no value can be read as an option
+  `agents` and a `terminal` given as words. On Linux the `terminal` words are the only way to open a tab, and the
+  helper adds its own call after them. Check that no value can be read as an option
   where a path or a host is expected.
 - The `ssh` action: the destination pattern and the port against option injection.
 - Environment that the launched command inherits, and the login shell that starts it.
@@ -74,21 +80,24 @@ Each point is in `launcher/helper/board_launcher.py`, and `launcher/tests/helper
 - An assessment by execution on macOS: the handler application and its `do shell script` line, the
   quoted command text for iTerm, the ad hoc signature, a second handler for the same scheme, and
   the install and uninstall scripts.
-- The confirm window: the OK path, and which window has the focus when it shows.
+- The confirm window: the OK path, and which window has the focus when it shows. On Linux this holds for
+  zenity under X11 and under Wayland, and for the exit statuses that the helper reads.
+- A Linux desktop: the `.desktop` file, `xdg-mime`, `xdg-open` without a desktop environment, and a `terminal`
+  entry for at least two terminal programs.
 - Real `ssh`, `claude` and `ide` launches.
 - A race between the check and the read of the configuration file, and the environment variables
   that move the configuration and the state folder.
-- The Windows install and uninstall scripts by execution.
+- The Windows and Linux install and uninstall scripts by execution.
 - A second user account on the same computer.
 - The address that a different account sees for a shared artifact.
 
 ## Acceptance criteria
 
-- [ ] A reviewer who did not write the helper does the assessment by execution on macOS.
+- [ ] A reviewer who did not write the helper does the assessment by execution on macOS and on a Linux desktop.
 - [ ] Each point of the attack list and of the scope has a result: holds, or a finding
       with a reproduction.
 - [ ] Each finding has a fix and a test, or a limit in "Known limits" in the README of the launcher.
 - [ ] The README of the launcher states each limit as a fact about the helper, with no account of
       the assessment.
 - [ ] The line for macOS under "Platform support" in the README of the launcher states the result
-      in place of "not yet tested by an independent run".
+      in place of "not yet tested by an independent run", and the line for plain Linux does the same.
