@@ -125,7 +125,7 @@ main.in { padding-bottom: 48px; }
 .side { display: none; }
 @media (min-width: 1280px) {
   .board.has-side { display: grid; grid-template-columns: 180px minmax(0, 1fr); column-gap: 20px; align-items: start; margin-left: -200px; }
-  .board.has-side > .side { display: grid; gap: 2px; position: sticky; top: var(--hdr, 120px); }
+  .board.has-side > .side { display: grid; gap: 2px; position: sticky; top: var(--hdr, 48px); }
   .side .srow { display: flex; justify-content: space-between; gap: 8px; text-align: left; border: 0; background: none; min-height: 32px; }
   .side .srow .sl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
@@ -247,6 +247,32 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
 .agentnow.stale { opacity: .6; }
 .agentnow .age { color: var(--muted); font-size: 13px; }
 .result { font-size: 13px; border-left: 3px solid var(--line); padding-left: 8px; }
+/* A wide screen (not NARROW): the header is one row. The two rows of the markup dissolve into the bar, which wraps to a second
+   row only when its content does not fit. The media list is the negation of NARROW, so none of this reaches a phone. */
+@media (min-width: 700.02px) and (min-height: 520.02px), (min-width: 700.02px) and (pointer: fine), (min-width: 700.02px) and (pointer: none) {
+  header.bar .in { max-width: 1200px; padding-block: 3px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  header.bar .r1, header.bar .r2 { display: contents; }
+  header.bar h1 { flex: 0 1 auto; max-width: 18em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header.bar .counts { order: 1; gap: 10px; white-space: nowrap; }
+  #lastbatch { order: 2; flex: 1 1 6em; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #sync { order: 3; min-width: 0; }
+  #refreshed { order: 4; white-space: nowrap; }
+  #refresh { order: 5; }
+  #send { order: 6; margin-left: auto; }   /* when it wraps alone, it stays at the right */
+  #sentnote { order: 7; flex: 1 1 100%; }
+  /* Empty, the note takes no row; it is clipped, so the live region still speaks. */
+  #sentnote:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* A mouse on a wide screen: low buttons and less room above the first card. A coarse pointer keeps the 44px targets. */
+@media (min-width: 700.02px) and (hover: hover) and (pointer: fine) {
+  header.bar #refresh, header.bar #send, header.bar #needbox { min-height: 22px; padding-block: 1px; font-size: 13px; line-height: 1.2; }
+  .blocked, .due, .agentnow { margin-block: 6px; padding-block: 6px; }
+  .brow { min-height: 28px; padding-block: 3px; }
+  .bfold > summary { min-height: 24px; padding-block: 2px; }
+  .tabs { padding-bottom: 6px; }
+  .tab { min-height: 26px; padding-block: 2px; }
+  .grp > summary { padding-block: 2px; }
+}
 /* A narrow screen (a phone, or a phone turned sideways): a compact header of two rows that slides away on a scroll down and
    comes back on any scroll up (class "hide", set by the page code), and the rows of tabs folded behind one Filters button.
    The media query is the same text as NARROW in the script. The header stays sticky and keeps its box, so hiding it moves
@@ -2212,6 +2238,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
       ? "Last sent" + (sentAt ? " " + sentAt : "") + ", " + (lb.itemIds.length + lb.noteIds.length) + " in batch, " +
         (isHandled(lb) ? "handled" + (doneAt ? " " + doneAt : "") : "not handled yet")
       : (loaded.batches ? "Nothing sent yet" : "");
+    $("lastbatch").title = $("lastbatch").textContent;   // a wide screen may cut the line with an ellipsis
     $("refreshed").textContent = refreshedText(cardDocs.get(SCHEMA.cardsDoc), fmt);
     renderFailed(failedList(cardDocs.get(SCHEMA.cardsDoc)));
     $("zone").textContent = zoneNote(cfg.tz);
@@ -2220,9 +2247,11 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     $("launchdev").checked = launchOn;
     if ($("sentnote").textContent !== sentNote) { $("sentnote").textContent = sentNote; hdrHold(); }
     $("ttl").textContent = boardTitle(meta);
+    $("ttl").title = boardTitle(meta);
     document.title = boardTitle(meta).replace(/\s*\[DB\]\s*$/i, "") + " [DB]";
     $("newnote").placeholder = "A message to " + cfg.agent + " that is not tied to an item. It goes out with the next batch.";
     renderNotes();
+    setHdrVar();   // after the header texts: the sent note adds a row
     renderSync();
   }
   // Give focus back to el when a DOM move took it away and el is still on the page.
@@ -2271,12 +2300,17 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     restoreFocus(focused);
   }
   // The side list: one row per group that holds a card, on a wide screen only (CSS). A tap opens and shows the group.
+  // The sticky side list starts under the header. The height of the header changes with its texts (the sent note, a wrap),
+  // so render sets it again after it writes them, and a resize sets it too.
+  function setHdrVar() {
+    var hd = document.querySelector("header.bar");
+    if (hd) document.documentElement.style.setProperty("--hdr", Math.ceil(hd.getBoundingClientRect().height) + 8 + "px");
+  }
   function renderSide(groups, onGuide) {
     var box = $("side"), rows = groups.filter(function (g) { return g.cards.length; });
     box.hidden = onGuide || rows.length < 2;
     $("board").classList.toggle("has-side", !box.hidden);
-    var hd = document.querySelector("header.bar");
-    if (hd) document.documentElement.style.setProperty("--hdr", Math.ceil(hd.getBoundingClientRect().height) + 8 + "px");
+    setHdrVar();
     var key = JSON.stringify(rows.map(function (g) { return [g.id, g.label, g.cards.length]; }));
     if (key === sideKey) return;
     sideKey = key;
@@ -3199,7 +3233,7 @@ button.undo { flex: none; min-height: 44px; min-width: 88px; padding: 6px 16px; 
     if (y <= hdrTop()) return;
     hdrSt.last = y; hdrSt.hidden = true; setHdr(true);
   });
-  window.addEventListener("resize", function () { if (!narrow()) { hdrSt.hidden = false; setHdr(false); document.querySelector("main").style.minHeight = ""; } });
+  window.addEventListener("resize", function () { setHdrVar(); if (!narrow()) { hdrSt.hidden = false; setHdr(false); document.querySelector("main").style.minHeight = ""; } });
   $("hdet").addEventListener("click", function () {
     var hd = document.querySelector("header.bar"), on = !hd.classList.contains("det");
     hd.classList.toggle("det", on);
